@@ -276,7 +276,9 @@ If USE-INDIRECT-BUFFER is t, use `indirect-buffer' to hold widen content."
                           (lambda ()
                             (my-ensure 'exec-path-from-shell)
                             (setq exec-path-from-shell-check-startup-files nil)
-                            (setq exec-path-from-shell-arguments nil)
+                            ;; Keep the package default ("-l" "-i"): an
+                            ;; interactive login shell sources ~/.bashrc,
+                            ;; which is where fnm/opencode PATH lives.
                             (dolist (var '("SSH_AUTH_SOCK" "SSH_AGENT_PID" "GPG_AGENT_INFO" "LANG" "LC_CTYPE" "NIX_SSL_CERT_FILE" "NIX_PATH"))
                               (add-to-list 'exec-path-from-shell-variables var))
                             (exec-path-from-shell-initialize))))
