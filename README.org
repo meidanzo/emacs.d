@@ -1,6 +1,9 @@
 * A fast and robust Emacs setup
 
+
 [[https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml][https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml/badge.svg]]
+
+English | [[file:README-zh.org][中文]]
 
 - Fast
 - Robust. Packages could be installed without network
@@ -84,6 +87,7 @@
   - [[#emacs-23][Emacs 23]]
 - [[#tips][Tips]]
 - [[#report-bug][Report bug]]
+- [[#provenance-and-third-party-code][Provenance and Third-party Code]]
 - [[#license][License]]
 
 * Checklist

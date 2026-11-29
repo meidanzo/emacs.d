@@ -1,6 +1,9 @@
 * 快速且健壮的 Emacs 配置
 
+
 [[https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml][https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml/badge.svg]]
+
+[[file:README.org][English]] | 中文
 
 - 快速
 - 健壮。软件包可以离线安装
@@ -86,6 +89,7 @@
   - [[#emacs-23][Emacs 23]]
 - [[#提示][提示]]
 - [[#报告-bug][报告 Bug]]
+- [[#来源与第三方代码][来源与第三方代码]]
 - [[#许可证][许可证]]
 
 * 检查清单
