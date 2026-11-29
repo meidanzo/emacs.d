@@ -251,8 +251,9 @@ This function must be side-effect free and UI-agnostic."
                   ))
 
 (defun +rime-in-shell-p ()
-  (derived-mode-p
-   'comint-mode 'eshell-mode))
+  "在非 agent-shell 的 shell/eshell 缓冲区输入英文."
+  (and (derived-mode-p 'comint-mode 'eshell-mode)
+       (not (derived-mode-p 'agent-shell-mode))))
 ;; }}
 
 (defun my-rime-commit1-and-evil-normal ()
