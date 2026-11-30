@@ -12,7 +12,7 @@
 - 尊重原生的键位绑定和目录布局
 - 可在 [[https://packages.debian.org/emacs-nox][emacs-nox]] 和 [[http://www.putty.org/][PuTTY]] 中运行
 
-*note:* Please note that if you are not using Linux, please use [[https://github.com/redguardtoo/emacs.d#installation][redguardtoo]]'s configuration.
+*注意:* 如果你不使用 Linux, 请使用 [[https://github.com/redguardtoo/emacs.d#installation][redguardtoo]] 的配置.
 
 [[file:demo.png]]
 
