@@ -1056,12 +1056,7 @@ I'm not sure this is good idea.")
     "f" 'evil-snipe-f
     "F" 'evil-snipe-F
     "t" 'evil-snipe-t
-    "T" 'evil-snipe-T)
-
-  (when evil-snipe-override-evil-repeat-keys
-    (evil-define-key 'motion map
-      ";" 'evil-snipe-repeat
-      "," 'evil-snipe-repeat-reverse)))
+    "T" 'evil-snipe-T))
 
 (with-eval-after-load 'evil
   (my-ensure 'evil-surround)
