@@ -121,5 +121,8 @@
 (autoload 'grip-stop-preview "grip-mode" "Stop grip preview." t)
 (autoload 'my-rime-commit1-and-evil-normal "init-rime" nil t)
 (autoload 'my-posframe-color-setup "init-rime-ui" "" t)
+(autoload 'combobulate-navigate-previous "combobulate" "" t)
+(autoload 'combobulate-navigate-next "combobulate" "" t)
+(autoload 'combobulate-navigate-up "combobulate" "" t)
 (provide 'init-autoload)
 ;;; init-autoload.el ends here

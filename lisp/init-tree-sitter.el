@@ -41,13 +41,15 @@ and where Emacs always looks, so grammars installed by hand land here too."
     (add-to-list 'treesit-extra-load-path legacy)))
 
 ;;; Language spec table.
-;; Each entry: (LANG URL ABI14-REVISION GUARD)
+;; Each entry: (LANG URL ABI14-REVISION GUARD &optional SOURCE-DIR)
 ;;   URL            grammar repository (grammar.js + generated parser.c)
 ;;   ABI14-REVISION tag compatible with tree-sitter ABI < 15; newer
 ;;                  runtimes use "master" instead
 ;;   GUARD          function deciding whether auto-install is allowed
 ;;                  (only install when a matching language server exists);
 ;;                  nil allows the install unconditionally
+;;   SOURCE-DIR     subdirectory in URL that holds parser.c; nil means
+;;                  the default "src" (only typescript/tsx need this)
 (defvar my-treesit-language-specs
   '((c      "https://github.com/tree-sitter/tree-sitter-c"      "v0.23.6" my-cpp-langserver-exist)
     (cpp    "https://github.com/tree-sitter/tree-sitter-cpp"    "v0.23.4" my-cpp-langserver-exist)
@@ -55,7 +57,13 @@ and where Emacs always looks, so grammars installed by hand land here too."
     ;; it compiles against both ABI 14 and newer runtimes.
     (cmake  "https://github.com/uyha/tree-sitter-cmake"         "master"  my-cmake-langserver-exist)
     (python "https://github.com/tree-sitter/tree-sitter-python" "v0.23.6" my-python-langserver-exist)
-    (rust   "https://github.com/tree-sitter/tree-sitter-rust"   "v0.23.2" my-rust-langserver-exist))
+    (rust   "https://github.com/tree-sitter/tree-sitter-rust"   "v0.23.2" my-rust-langserver-exist)
+    ;; These modes use tree-sitter for font-lock and indentation but this
+    ;; configuration starts no language server for them, so install their
+    ;; grammars unconditionally.
+    (bash       "https://github.com/tree-sitter/tree-sitter-bash"       "v0.23.3" nil nil)
+    (typescript "https://github.com/tree-sitter/tree-sitter-typescript" "v0.23.2" nil "typescript/src")
+    (tsx        "https://github.com/tree-sitter/tree-sitter-typescript" "v0.23.2" nil "tsx/src"))
   "Grammar specs for the languages this configuration uses.
 See `my-treesit-auto-install-grammars'.")
 
@@ -75,9 +83,14 @@ grammar revisions on master require ABI 15 and would fail to load."
 Emacs 30.1 ships this alist empty, so `treesit-install-language-grammar'
 cannot work until these recipes are registered."
   (dolist (spec my-treesit-language-specs)
-    (setf (alist-get (nth 0 spec) treesit-language-source-alist)
-          (list (nth 1 spec)
-                (my-treesit-grammar-revision (nth 2 spec) "master")))))
+    (let ((recipe (list (nth 1 spec)
+                        (my-treesit-grammar-revision (nth 2 spec) "master"))))
+      ;; SOURCE-DIR is optional; only typescript and tsx need it because
+      ;; their parser.c lives in a subdirectory of the repository.
+      (when (nth 4 spec)
+        (setq recipe (append recipe (list (nth 4 spec)))))
+      (setf (alist-get (nth 0 spec) treesit-language-source-alist)
+            recipe))))
 
 ;;; Language server guards.
 (defun my-cpp-langserver-exist ()

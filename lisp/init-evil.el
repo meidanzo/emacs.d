@@ -200,7 +200,7 @@ Return nil if no path is found."
     best))
 
 (evil-define-text-object my-evil-path-inner-text-object
-    (&optional count begin end type)
+  (&optional count begin end type)
   "Select the filename of the nearest path."
   :type exclusive
 
@@ -213,7 +213,7 @@ Return nil if no path is found."
        :expanded t))))
 
 (evil-define-text-object my-evil-path-outer-text-object
-    (&optional count begin end type)
+  (&optional count begin end type)
   "Select the complete nearest path."
   :type exclusive
 
@@ -470,9 +470,9 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   (interactive "P")
   (cond
    ((eq major-mode 'web-mode)
-     (unless (and n my-web-mode-element-rename-previous-tag)
-       (setq my-web-mode-element-rename-previous-tag (read-string "New tag name? ")))
-     (web-mode-element-rename my-web-mode-element-rename-previous-tag))
+    (unless (and n my-web-mode-element-rename-previous-tag)
+      (setq my-web-mode-element-rename-previous-tag (read-string "New tag name? ")))
+    (web-mode-element-rename my-web-mode-element-rename-previous-tag))
 
    ((derived-mode-p 'js2-mode)
     ;; use `js2-mode' parser, much smarter and works in any scope
@@ -788,7 +788,7 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
                      (regexp-quote (evilnc-html-comment-start)))))
     ;; current paragraph does contain html tag
     (and (>= (point) (car paragraph-region))
-             (string-match re line))))
+         (string-match re line))))
 
 (defun my-evilnc-comment-or-uncomment-paragraphs (&optional num)
   "Comment or uncomment NUM paragraphs which might contain html tags."
@@ -895,10 +895,10 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
     :keymaps 'js2-mode-map)
 
   (my-javascript-leader-def
-    "de" 'js2-display-error-list
-    "nn" 'js2-next-error
-    "te" 'js2-mode-toggle-element
-    "tf" 'js2-mode-toggle-hide-functions))
+   "de" 'js2-display-error-list
+   "nn" 'js2-next-error
+   "te" 'js2-mode-toggle-element
+   "tf" 'js2-mode-toggle-hide-functions))
 
 (with-eval-after-load 'org-mode
   (general-create-definer my-org-leader-def
@@ -908,8 +908,8 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
     :keymaps 'org-mode-map)
 
   (my-org-leader-def
-    "f" 'my-navigate-in-pdf
-    "g" 'my-open-pdf-goto-page))
+   "f" 'my-navigate-in-pdf
+   "g" 'my-open-pdf-goto-page))
 
 (with-eval-after-load 'tex
   (general-create-definer my-tex-comma-leader-def
@@ -1074,6 +1074,57 @@ I'm not sure this is good idea.")
   ;;           (lambda ()
   ;;             (add-to-list 'evil-embrace-evil-surround-keys ?o)))
   (evil-embrace-enable-evil-surround-integration))
+
+;; {{ Structured Navigation and Editing using treesit
+(declare-function combobulate-get-registered-language "combobulate" (mm))
+(declare-function combobulate-navigate-previous "combobulate" (&optional arg))
+(declare-function combobulate-navigate-next "combobulate" (&optional arg))
+(declare-function combobulate-navigate-up "combobulate" (&optional arg))
+
+(defun my-combobulate-buffer-p ()
+  "Return non-nil when Combobulate has rules for the current buffer.
+The check is deliberately based on Combobulate's own registry, so the
+H/L/M fallbacks follow the languages it actually supports instead of a
+hard-coded list."
+  (and (fboundp 'treesit-available-p)
+       (treesit-available-p)
+       (treesit-parser-list)
+       (require 'combobulate nil t)
+       (fboundp 'combobulate-get-registered-language)
+       (combobulate-get-registered-language major-mode)))
+
+(defun my-combobulate-or-window (combobulate-command window-command &optional arg)
+  "Run COMBOBULATE-COMMAND or WINDOW-COMMAND with ARG.
+Use COMBOBULATE-COMMAND when the current buffer is tree-sitter parsed and
+Combobulate supports its major mode; otherwise keep Evil's default H/M/L
+window motion through WINDOW-COMMAND."
+  (interactive "p")
+  (if (my-combobulate-buffer-p)
+      (funcall combobulate-command arg)
+    (funcall window-command arg)))
+
+(defun my-combobulate-navigate-previous-or-window-top (&optional arg)
+  "Navigate to the previous syntax node, or to the top of the window."
+  (interactive "p")
+  (my-combobulate-or-window #'combobulate-navigate-previous
+                            #'evil-window-top arg))
+
+(defun my-combobulate-navigate-next-or-window-bottom (&optional arg)
+  "Navigate to the next syntax node, or to the bottom of the window."
+  (interactive "p")
+  (my-combobulate-or-window #'combobulate-navigate-next
+                            #'evil-window-bottom arg))
+
+(defun my-combobulate-navigate-up-or-window-middle (&optional arg)
+  "Navigate to the parent syntax node, or to the middle of the window."
+  (interactive "p")
+  (my-combobulate-or-window #'combobulate-navigate-up
+                            #'evil-window-middle arg))
+
+(define-key evil-normal-state-map (kbd "H") #'my-combobulate-navigate-previous-or-window-top)
+(define-key evil-normal-state-map (kbd "L") #'my-combobulate-navigate-next-or-window-bottom)
+(define-key evil-normal-state-map (kbd "M") #'my-combobulate-navigate-up-or-window-middle)
+;; }}
 
 (provide 'init-evil)
 ;;; init-evil.el ends here

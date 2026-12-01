@@ -631,10 +631,15 @@ yields the function object, so both forms are accepted."
 ;;; Tree-sitter installation decisions
 
 (ert-deftest test-treesit-recipes-registered ()
-  (dolist (language '(c cpp cmake python rust))
+  (dolist (language '(c cpp cmake python rust bash typescript tsx))
     (should (stringp (car (alist-get language treesit-language-source-alist)))))
   (should (equal (car (alist-get 'python treesit-language-source-alist))
-                 "https://github.com/tree-sitter/tree-sitter-python")))
+                 "https://github.com/tree-sitter/tree-sitter-python"))
+  ;; typescript and tsx share a repository but need different source dirs.
+  (should (equal (nth 2 (alist-get 'typescript treesit-language-source-alist))
+                 "typescript/src"))
+  (should (equal (nth 2 (alist-get 'tsx treesit-language-source-alist))
+                 "tsx/src")))
 
 (ert-deftest test-treesit-revision-follows-abi ()
   (cl-letf (((symbol-function 'treesit-library-abi-version)
@@ -645,7 +650,8 @@ yields the function object, so both forms are accepted."
     (should (equal (my-treesit-grammar-revision "v1" "master") "v1"))))
 
 (ert-deftest test-treesit-languages-to-install ()
-  ;; Only the language whose server exists is installed.
+  ;; Only the language whose server exists is installed; bash, typescript
+  ;; and tsx have a nil guard and are always candidates.
   (cl-letf (((symbol-function 'my-cpp-langserver-exist) (lambda () nil))
             ((symbol-function 'my-cmake-langserver-exist) (lambda () nil))
             ((symbol-function 'my-python-langserver-exist)
@@ -653,8 +659,10 @@ yields the function object, so both forms are accepted."
             ((symbol-function 'my-rust-langserver-exist) (lambda () nil))
             ((symbol-function 'my-treesit-grammar-available-p)
              (lambda (_) nil)))
-    (should (equal (my-treesit--languages-to-install) '(python)))
-    (should (equal (my-treesit--languages-to-install t) '(python))))
+    (should (equal (my-treesit--languages-to-install)
+                   '(python bash typescript tsx)))
+    (should (equal (my-treesit--languages-to-install t)
+                   '(python bash typescript tsx))))
   ;; Every server exists; c and cpp are already built.
   (cl-letf (((symbol-function 'my-cpp-langserver-exist) (lambda () t))
             ((symbol-function 'my-cmake-langserver-exist) (lambda () t))
@@ -662,9 +670,10 @@ yields the function object, so both forms are accepted."
             ((symbol-function 'my-rust-langserver-exist) (lambda () t))
             ((symbol-function 'my-treesit-grammar-available-p)
              (lambda (language) (memq language '(c cpp)))))
-    (should (equal (my-treesit--languages-to-install) '(cmake python rust)))
+    (should (equal (my-treesit--languages-to-install)
+                   '(cmake python rust bash typescript tsx)))
     (should (equal (my-treesit--languages-to-install t)
-                   '(c cpp cmake python rust)))))
+                   '(c cpp cmake python rust bash typescript tsx)))))
 
 (ert-deftest test-treesit-install-form-keeps-emacs29-path ()
   ;; Emacs 29's public installer has no output-directory argument; the

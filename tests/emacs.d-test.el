@@ -59,4 +59,46 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
                  'flyspell-word)
     (should found)))
 
+;;; Combobulate H/L/M fallback
+
+(ert-deftest my-combobulate-buffer-p-nil-outside-treesit ()
+  (with-temp-buffer
+    (fundamental-mode)
+    (should-not (my-combobulate-buffer-p))))
+
+(ert-deftest my-combobulate-or-window-falls-back-to-evil ()
+  (let (called)
+    (cl-letf (((symbol-function 'my-combobulate-buffer-p) (lambda () nil))
+              ((symbol-function 'evil-window-top)
+               (lambda (&optional _arg) (setq called 'evil-window-top))))
+      (my-combobulate-navigate-previous-or-window-top 1))
+    (should (eq called 'evil-window-top))))
+
+(ert-deftest my-combobulate-or-window-uses-combobulate ()
+  (let (called)
+    (cl-letf (((symbol-function 'my-combobulate-buffer-p) (lambda () t))
+              ((symbol-function 'combobulate-navigate-next)
+               (lambda (&optional _arg) (setq called 'combobulate))))
+      (my-combobulate-navigate-next-or-window-bottom 1))
+    (should (eq called 'combobulate))))
+
+;;; tsx auto-mode option
+
+(ert-deftest my-treesit-tsx-option-default-keeps-existing-modes ()
+  (let ((auto-mode-alist '(("\\.tsx\\'" . web-mode)))
+        (my-treesit-prefer-tsx-mode nil))
+    (cl-letf (((symbol-function 'treesit-ready-p) (lambda (&rest _) t)))
+      (my-treesit-remap-tsx-mode))
+    (should-not (assoc "\\.[jt]sx\\'" auto-mode-alist))
+    (should (eq (cdr (assoc "\\.tsx\\'" auto-mode-alist)) 'web-mode))))
+
+(ert-deftest my-treesit-tsx-option-adds-tsx-mode ()
+  (skip-unless (fboundp 'tsx-ts-mode))
+  (let ((auto-mode-alist '(("\\.tsx\\'" . web-mode)))
+        (my-treesit-prefer-tsx-mode t))
+    (cl-letf (((symbol-function 'treesit-ready-p) (lambda (&rest _) t)))
+      (my-treesit-remap-tsx-mode))
+    (should (eq (cdr (assoc "\\.[jt]sx\\'" auto-mode-alist))
+                'tsx-ts-mode))))
+
 (ert-run-tests-batch-and-exit)
