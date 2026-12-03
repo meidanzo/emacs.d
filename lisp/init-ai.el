@@ -213,6 +213,19 @@
   (setq agent-shell-omp-acp-command
         (list (expand-file-name "~/.local/bin/ltomp") "acp")))
 
+;;; agent-shell dot 文件位置: 按项目名放到 ~/.cache/agent-shell/ 下
+;; (如 ~/proj/foo 里 → ~/.cache/agent-shell/foo/screenshots), 替代默认的
+;; <项目>/.agent-shell/, 避免把截图/转录等数据写进项目目录.
+(with-eval-after-load 'agent-shell
+  (defun my/agent-shell-dot-subdir (subdir)
+    "Return ~/.cache/agent-shell/<project>/SUBDIR for agent-shell data."
+    (expand-file-name
+     (file-name-concat "~/.cache/agent-shell"
+                       (file-name-nondirectory
+                        (directory-file-name (agent-shell-cwd)))
+                       subdir)))
+  (setq agent-shell-dot-subdir-function #'my/agent-shell-dot-subdir))
+
 ;;; agent-shell 键位 (migrated from ~/.custom.el)
 ;; evil 的 normal/visual 态按键优先于 major-mode map, 会遮蔽包自带的 TAB/r/R/+/-/q
 ;; 等键; 用 evil-define-key 绑回 evil 状态 map(insert 态本就不被遮蔽, 不动).
