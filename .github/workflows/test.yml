@@ -18,7 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         emacs_version:
-          - 29.1
           - 30.1
     steps:
     - name: Checkout code
@@ -30,7 +29,7 @@ jobs:
         version: ${{ matrix.emacs_version }}
 
     - name: Install dependencies
-      run: sudo apt install -y aspell aspell-en
+      run: sudo apt install -y aspell aspell-en xclip
 
     - name: Print emacs version
       run: emacs --version

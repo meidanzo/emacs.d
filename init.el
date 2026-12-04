@@ -214,7 +214,6 @@
 ;; 启动自动开启 xclip-mode
 (require 'xclip)
 (xclip-mode 1)
-
 (require 'rime)
 (put 'erase-buffer 'disabled nil)
 (provide 'init)

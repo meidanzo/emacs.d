@@ -1,7 +1,7 @@
 * A fast and robust Emacs setup
 
 
-[[https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml][https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml/badge.svg]]
+[[https://github.com/meidanzo/emacs.d/actions/workflows/test.yml][https://github.com/meidanzo/emacs.d/actions/workflows/test.yml/badge.svg]]
 
 English | [[file:README-zh.org][中文]]
 

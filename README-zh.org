@@ -1,7 +1,7 @@
 * 快速且健壮的 Emacs 配置
 
 
-[[https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml][https://github.com/redguardtoo/emacs.d/actions/workflows/test.yml/badge.svg]]
+[[https://github.com/meidanzo/emacs.d/actions/workflows/test.yml][https://github.com/meidanzo/emacs.d/actions/workflows/test.yml/badge.svg]]
 
 [[file:README.org][English]] | 中文
 

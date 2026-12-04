@@ -23,6 +23,13 @@
 (require 'seq)
 (require 'subr-x)
 
+;; The Rust mode maps do not exist in a bare Emacs: `rust-ts-mode' (built
+;; in) is only loaded once its grammar is installed, and the ELPA
+;; `rust-mode' package is not required here.  Provide the maps directly;
+;; the tests below check the key binder, not mode loading.
+(defvar rust-ts-mode-map (make-sparse-keymap))
+(defvar rust-mode-map (make-sparse-keymap))
+
 (declare-function eglot-path-to-uri "eglot")
 
 (defvar test-ide-dir
