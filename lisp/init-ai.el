@@ -18,6 +18,7 @@
   :custom
   (gptel-default-mode 'org-mode)
   (gptel-include-reasoning nil)
+  (gptel-use-tools t)
 
   :hook
   (gptel-mode . my-gptel-mode-setup)
@@ -138,7 +139,39 @@
           :stream t
           :models (my-litellm-models)))
 
-  (setq gptel-model 'ds-deepseek-flash))
+  (setq gptel-model 'ds-deepseek-flash)
+
+  ;; Context7 MCP: 通过 mcp.el 为 gptel 提供文档查询工具. 密钥由
+  ;; ~/.local/bin/context7-api-key 从 systemd-creds 解密, 不写入本仓库.
+  (require 'gptel-integrations)
+
+  (defun my/context7-key ()
+    "Read the Context7 API key through systemd-creds."
+    (string-trim
+     (shell-command-to-string
+      (expand-file-name "~/.local/bin/context7-api-key"))))
+
+  (defun my-context7-mcp-server ()
+    "Return the Context7 server entry for `mcp-hub-servers`."
+    (when-let* ((key (my/context7-key))
+                ((not (string-empty-p key))))
+      (cons "context7"
+            (list :command (or (executable-find "npx") "npx")
+                  :args '("-y" "@upstash/context7-mcp")
+                  :env (list :CONTEXT7_API_KEY key)))))
+
+  (with-eval-after-load 'mcp-hub
+    (when-let* ((server (my-context7-mcp-server)))
+      (add-to-list 'mcp-hub-servers server)))
+
+  (defun my-gptel-mcp-connect ()
+    "Connect gptel to the Context7 MCP server."
+    (when (and (fboundp 'gptel-mcp-connect)
+               (locate-library "mcp-hub")
+               (my-context7-mcp-server))
+      (gptel-mcp-connect '("context7"))))
+
+  (add-hook 'gptel-mode-hook #'my-gptel-mcp-connect))
 
 ;;; agent-shell: LiteLLM (migrated from ~/.custom.el)
 ;; 复用已有的 LiteLLM 客户端包装脚本: Claude Code 走 ltclaude, Codex 走 ltcodex,

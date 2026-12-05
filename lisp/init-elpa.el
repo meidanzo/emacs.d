@@ -63,6 +63,7 @@
     bbdb
     gptel ; use its new features (https://github.com/karthink/gptel/pull/665) asap
     macher ; ai tool based on gptel
+    mcp ; MCP client (mcp-hub) for gptel, https://github.com/lizqwerscott/mcp.el
     esup ; Emacs start up profiler
     native-complete
     js2-mode ; need new features
@@ -410,6 +411,7 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 (require-package 'doom-modeline)
 
 (when my-emacs30-p (require-package 'macher))
+(when my-emacs30-p (require-package 'mcp))
 
 ;; magit sometime use packages which not released yet
 ;; so we place it at the end to make sure other packages are installed first
