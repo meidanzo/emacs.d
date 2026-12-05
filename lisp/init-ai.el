@@ -207,7 +207,7 @@
   ;; minimal: 只显示会话标题, 走 session/resume, 最快
   ;; last / first-last: 回放最后一轮 / 首末两轮, 中间显示 truncated history 分隔
   ;; full: 走 session/load 回放全部对话
-  (setq agent-shell-session-restore-verbosity  full)
+  (setq agent-shell-session-restore-verbosity  'full)
   ;; 保留选择器，但默认预选 Claude
   ;; (setq agent-shell-preferred-agent-config '(preselect . claude-code))
   ;; 在 agent 回合结束时显示用量信息
