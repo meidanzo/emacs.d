@@ -4,6 +4,12 @@
 
 ;;; Code:
 
+;; `evil-define-key' 是宏: 字节编译时若 evil 未加载, 编译器会把
+;; `with-eval-after-load' 体内的调用原样编成函数调用, 运行时报
+;; "Invalid function: evil-define-key". 编译期加载 evil 让宏正常展开;
+;; 运行时 evil 已由 init-evil 加载, 此处 require 为空操作.
+(eval-and-compile (require 'evil))
+
 (defun my-gptel-mode-setup ()
   "Setup of gptel."
   ;; Auto-scroll responses.
@@ -24,7 +30,6 @@
   (gptel-mode . my-gptel-mode-setup)
 
   :config
-  (when my-emacs30-p (require 'macher))
   (dolist (p '((english . "Translate the following to English")
                (chinese . "Translate the following to Chinese:")
                (mathematician . "I want you to act as a mathematician. I will type mathematical expressions and you will respond with the result of calculating the expressions. Use latex notation inside \\( and \\) when appropriate. When I need to tell you something in English, I'll do it by putting the text inside curly braces {like this}.")
@@ -160,6 +165,9 @@
                   :args '("-y" "@upstash/context7-mcp")
                   :env (list :CONTEXT7_API_KEY key)))))
 
+  ;; `mcp-hub' 尚未加载, 先声明变量以免字节编译警告.
+  (defvar mcp-hub-servers)
+
   (with-eval-after-load 'mcp-hub
     (when-let* ((server (my-context7-mcp-server)))
       (add-to-list 'mcp-hub-servers server)))
@@ -250,6 +258,159 @@
   ;; 故这里在 wrapper 之后补上 "acp".
   (setq agent-shell-omp-acp-command
         (list (expand-file-name "~/.local/bin/ltomp") "acp")))
+
+;;; ---------- viewport-first 跳转 (纯配置层, 不改插件源码) ----------
+;; `agent-shell-prefer-viewport-interaction' 是 core 的 defcustom, 但只约束
+;; core 的部分入口和 links/recall/attention(仅复用已存在的 viewport).
+;; 下列跳转仍会落在 shell buffer:
+;;   - `agent-shell-manager-goto' 的三个分支 (选中可见窗口 / 复用 shell
+;;     窗口 / `agent-shell--display-buffer');
+;;   - `agent-shell-dashboard-open' 的 live-session 行 (pop-to-buffer);
+;;   - core `agent-shell-start' / `agent-shell-resume-session' 的启动显示
+;;     (`agent-shell--start' 不看 preference; links 新建会话与 dashboard
+;;     recent 行恢复都经过它).
+;; 这里用 exposed display action + advice 统一改道到 viewport. 不动 core
+;; 里"显式切到 shell"的入口 (session picker 的 :other-shell、prompt-queue
+;; 的 Switch to shell 按钮、`agent-shell--insert-to-shell-buffer' 等).
+;; 注意: 依赖的 viewport 入口是包内 double-hyphen API, 上游改名时需跟进.
+
+(defun my/agent-shell-shell-buffer-p (buffer)
+  "Return non-nil when BUFFER is a live `agent-shell-mode' shell buffer."
+  (and (buffer-live-p buffer)
+       (eq (buffer-local-value 'major-mode buffer) 'agent-shell-mode)))
+
+(defun my/agent-shell-goto-viewport (shell-buffer)
+  "Display SHELL-BUFFER's viewport, creating it if needed.
+Defer until the session is ready when the shell still has to pick one."
+  (agent-shell--display-viewport-when-ready :shell-buffer shell-buffer))
+
+(defun my/agent-shell-attention-viewport-action (buffer _alist)
+  "Display BUFFER's viewport and return its window, or nil to fall through.
+Prepended to `agent-shell-attention-display-buffer-action' so attention
+jumps reach the viewport even when none exists yet (upstream only reuses
+an existing one)."
+  (when (and agent-shell-prefer-viewport-interaction
+             (my/agent-shell-shell-buffer-p buffer))
+    (my/agent-shell-goto-viewport buffer)
+    ;; viewport 尚未建好时 --buffer 返回 nil; 不能 (get-buffer-window nil)
+    ;; (那会返回当前窗口, 假装成功而吞掉兜底), 须返回 nil 让后续 action 接手.
+    (let ((viewport (agent-shell-viewport--buffer :shell-buffer buffer
+                                                  :existing-only t)))
+      (and viewport (get-buffer-window viewport)))))
+
+(defun my/agent-shell-manager-goto-viewport (orig &rest args)
+  "Advice for `agent-shell-manager-goto': prefer the viewport when set."
+  (let ((buffer (tabulated-list-get-id)))
+    (if (and agent-shell-prefer-viewport-interaction
+             (my/agent-shell-shell-buffer-p buffer))
+        (progn
+          (my/agent-shell-goto-viewport buffer)
+          (agent-shell-manager--hide-window))
+      (apply orig args))))
+
+(defun my/agent-shell-dashboard-open-viewport (orig &rest args)
+  "Advice for `agent-shell-dashboard-open': prefer viewport for live rows."
+  (let ((buffer (agent-shell-dashboard--buffer-at-point)))
+    (if (and agent-shell-prefer-viewport-interaction
+             (my/agent-shell-shell-buffer-p buffer))
+        (my/agent-shell-goto-viewport buffer)
+      (apply orig args))))
+
+(defun my/agent-shell-start-viewport (orig &rest args)
+  "Advice for `agent-shell-start' and `agent-shell-resume-session'.
+Call ORIG with ARGS, then display the viewport instead of the shell.
+`agent-shell--start' is called with `:no-focus nil', so core itself
+subscribes `session-selected' to display the shell buffer.  Subscriptions
+dispatch newest-first, so core's shell display would run after, and
+replace, the viewport under `agent-shell-session-strategy' `prompt'.
+Start with `:no-focus t' instead (as `agent-shell--new-shell' does) and
+leave the display to `my/agent-shell-goto-viewport'."
+  (if (not agent-shell-prefer-viewport-interaction)
+      (apply orig args)
+    (cl-letf* ((orig-start (symbol-function 'agent-shell--start))
+               ((symbol-function 'agent-shell--start)
+                (lambda (&rest start-args)
+                  (apply orig-start :no-focus t start-args))))
+      (let ((buffer (apply orig args)))
+        (when (my/agent-shell-shell-buffer-p buffer)
+          (my/agent-shell-goto-viewport buffer))
+        buffer))))
+
+(with-eval-after-load 'agent-shell-manager
+  (advice-add 'agent-shell-manager-goto :around
+              #'my/agent-shell-manager-goto-viewport))
+(with-eval-after-load 'agent-shell-dashboard
+  (advice-add 'agent-shell-dashboard-open :around
+              #'my/agent-shell-dashboard-open-viewport))
+(with-eval-after-load 'agent-shell
+  (advice-add 'agent-shell-start :around #'my/agent-shell-start-viewport)
+  (advice-add 'agent-shell-resume-session :around
+              #'my/agent-shell-start-viewport))
+
+;;; agent-shell-links: 会话书签与 Org 链接 (个人 fork)
+;; 仓库: https://github.com/meidanzo/agent-shell-links.el
+;; agent-shell-viewport 可能晚于 links 加载, 先声明以免字节编译警告.
+(declare-function agent-shell-viewport--shell-buffer "agent-shell-viewport")
+(declare-function agent-shell-links--current-session "agent-shell-links")
+(declare-function agent-shell-links-bookmark-make-record "agent-shell-links")
+(declare-function bookmark-make-record-default "bookmark")
+(defvar agent-shell-viewport-view-mode-hook)
+(defvar agent-shell-viewport-edit-mode-hook)
+
+(defun my/agent-shell-links-current-session (orig &rest args)
+  "Advice for `agent-shell-links--current-session'.
+Call ORIG with ARGS in the shell buffer when the current buffer is a
+viewport and `agent-shell-prefer-viewport-interaction' is on.  links
+only recognises `agent-shell-mode' buffers, but with that option the
+user sits in the viewport buffer.  There, record the session of the
+viewport's shell buffer so `bookmark-set' and `org-store-link' keep
+working."
+  (if (and agent-shell-prefer-viewport-interaction
+           (derived-mode-p 'agent-shell-viewport-view-mode
+                           'agent-shell-viewport-edit-mode))
+      (when-let* ((shell (agent-shell-viewport--shell-buffer (current-buffer))))
+        (with-current-buffer shell
+          (apply orig args)))
+    (apply orig args)))
+
+(defun my/agent-shell-links-viewport-bookmark-make-record ()
+  "Make a session bookmark in a viewport when viewport interaction is preferred.
+Otherwise defer to `bookmark-make-record-default', so `bookmark-set' in a
+viewport behaves exactly as it would without this configuration."
+  (if (and agent-shell-prefer-viewport-interaction
+           (agent-shell-links--current-session))
+      (agent-shell-links-bookmark-make-record)
+    (bookmark-make-record-default)))
+
+(defun my/agent-shell-links-viewport-bookmark-enable ()
+  "Make `bookmark-set' in a viewport store its shell's session."
+  (setq-local bookmark-make-record-function
+              #'my/agent-shell-links-viewport-bookmark-make-record))
+
+(use-package agent-shell-links
+  :vc (:url "https://github.com/meidanzo/agent-shell-links.el" :rev :newest)
+  :after agent-shell
+  :config
+  ;; 让 agent-shell buffer 里的 `bookmark-set' 记录会话
+  (agent-shell-links-bookmark-setup)
+  ;; viewport 里同样记录会话 (见 `my/agent-shell-links-current-session').
+  (advice-add 'agent-shell-links--current-session :around
+              #'my/agent-shell-links-current-session)
+  (with-eval-after-load 'agent-shell-viewport
+    (dolist (hook '(agent-shell-viewport-view-mode-hook
+                    agent-shell-viewport-edit-mode-hook))
+      (add-hook hook #'my/agent-shell-links-viewport-bookmark-enable))
+    (dolist (buffer (buffer-list))
+      (with-current-buffer buffer
+        (when (derived-mode-p 'agent-shell-viewport-view-mode
+                              'agent-shell-viewport-edit-mode)
+          (my/agent-shell-links-viewport-bookmark-enable)))))
+  ;; Org 链接类型 agent-shell:ID?agent=...&dir=...
+  (with-eval-after-load 'ol
+    (org-link-set-parameters
+     "agent-shell"
+     :follow #'agent-shell-links-org-follow
+     :store #'agent-shell-links-org-store)))
 
 ;;; agent-shell dot 文件位置: 按项目名放到 ~/.cache/agent-shell/ 下
 ;; (如 ~/proj/foo 里 → ~/.cache/agent-shell/foo/screenshots), 替代默认的
@@ -360,6 +521,627 @@
 (with-eval-after-load 'agent-shell-completion
   (advice-add 'agent-shell--command-completion-at-point :around
               #'my-agent-shell-truncate-command-annotation))
+
+
+(use-package claude-code-ide
+  :vc (:url "https://github.com/manzaltu/claude-code-ide.el" :rev :newest)
+  :bind ("C-c C-'" . claude-code-ide-menu) ; Set your favorite keybinding
+  :config
+  ;; 展开 `~': claude-code-ide--ensure-cli / check-status 用 `call-process'
+  ;; 直接执行此路径 (不经过 shell), eat 后端的 `eat-exec' 同样不展开 `~'.
+  (setq claude-code-ide-cli-path (expand-file-name "~/.local/bin/ltclaude"))
+  (setq claude-code-ide-use-side-window nil)
+  ;; Claude CLI 调试模式
+  (setq claude-code-ide-cli-debug t)
+  ;; Emacs 调试日志记录
+  (setq claude-code-ide-debug t)
+  ;; Set up the built-in Emacs tools
+  (claude-code-ide-emacs-tools-setup))
+
+
+;; agent-shell-permission-transient 尚未加载, 先声明符号以免字节编译警告.
+(declare-function agent-shell-permission-transient--find
+                  "agent-shell-permission-transient")
+(declare-function agent-shell--emit-event "agent-shell")
+(declare-function agent-shell--start-idle-timer "agent-shell")
+(defvar agent-shell--state)
+
+(defun my/agent-shell-permission-transient-notify (orig permission)
+  "Advice for the transient's permission responder.
+Call ORIG with PERMISSION, then re-emit the `permission-request' event
+for a request it queued.  See `agent-shell-permission-transient--responder',
+which answers core's permission responder with non-nil, so core skips its
+own event.  Every subscriber then misses the request:
+`agent-shell-attention' never counts it as pending and `agent-shell-gc'
+does not record the activity.  Answering still makes core emit
+`permission-response', which clears the pending mark."
+  (let ((handled (funcall orig permission)))
+    (when-let* ((handled)
+                ((derived-mode-p 'agent-shell-mode))
+                (request-id (map-nested-elt permission
+                                            '(:tool-call :permission-request-id)))
+                ;; Only for a request the responder queued.  In bypass mode it
+                ;; answers at once and core emits the response event itself.
+                ((agent-shell-permission-transient--find (current-buffer)
+                                                         request-id))
+                (tool-call-id
+                 (seq-find (lambda (id)
+                             (equal (map-nested-elt agent-shell--state
+                                                    (list :tool-calls id
+                                                          :permission-request-id))
+                                    request-id))
+                           (map-keys (map-elt agent-shell--state :tool-calls)))))
+      (let ((data (list (cons :request-id request-id)
+                        (cons :tool-call-id tool-call-id)
+                        (cons :tool-call
+                              (map-nested-elt agent-shell--state
+                                              (list :tool-calls tool-call-id)))
+                        (cons :meta nil))))
+        ;; Same as core does for a request that no responder handled.
+        (agent-shell--emit-event :event 'permission-request :data data)
+        (agent-shell--start-idle-timer :event 'permission-request :data data)))
+    handled))
+
+;; agent-shell-permission-transient
+;; 权限请求弹窗: 用 Transient 替换内联权限卡片.
+;; README 建议 C-c C-p, 但该键已绑定 comint-previous-prompt, 改用空闲的 C-c C-q.
+(use-package agent-shell-permission-transient
+  :vc (:url "https://github.com/Jamie-Cui/agent-shell-permission-transient"
+            :rev :newest)
+  :after agent-shell
+  :config
+  (define-key agent-shell-mode-map (kbd "C-c C-q")
+              #'agent-shell-permission-transient-menu)
+  (agent-shell-permission-transient-mode 1)
+  ;; transient 接管权限请求后, 模式栏"待确认"计数不再变红, 见上面函数的说明.
+  (advice-add 'agent-shell-permission-transient--responder :around
+              #'my/agent-shell-permission-transient-notify))
+
+
+;; org 转录
+;; 注意: `agent-shell-dot-subdir-function' 已被定制, 且
+;; `agent-shell-org-transcript-use-agent-shell-dot-subdir' 默认为 t, 所以
+;; org 文件实际写到 ~/.cache/agent-shell/<项目>/transcripts, 并非下面这个
+;; 目录. `agent-shell-org-transcript-directory' 只在 use-...dot-subdir 为
+;; nil 时生效, 保留作为不跟随 dot-subdir 时的回退.
+(with-eval-after-load 'agent-shell
+  (local-require 'agent-shell-org-transcript)
+  (setopt agent-shell-org-transcript-use-agent-shell-dot-subdir t
+          agent-shell-org-transcript-directory "~/.cache/agent-shell-org-transcript/"))
+
+;;; ---------- 1. 模式栏配色：待确认=红，忙碌=黄 ----------
+(defgroup my/agent-shell nil
+  "Personal agent-shell tweaks."
+  :group 'agent-shell)
+
+(defface my/agent-shell-pending-face
+  '((t :inherit error :weight bold))      ; error = 红；想同 dashboard 的 rust 色见文末
+  "需要你确认/回复的会话数（模式栏）。")
+
+(defface my/agent-shell-active-face
+  '((t :inherit warning :weight bold))    ; warning = 黄
+  "正在忙碌的会话数（模式栏）。")
+
+(defcustom my/agent-shell-attention-dim-zeros t
+  "Non-nil 时计数为 0 的部分显示为暗色，而不是红/黄。"
+  :type 'boolean
+  :group 'my/agent-shell)
+
+(defun my/agent-shell-attention--props-without-face (string)
+  "取出 STRING 上的文本属性，但去掉 face，用于保留点击菜单 / 提示 / 键映射。"
+  (let ((plist (and (> (length string) 0) (text-properties-at 0 string)))
+        (props nil))
+    (while plist
+      (unless (memq (car plist) '(face font-lock-face))
+        (setq props (plist-put props (car plist) (cadr plist))))
+      (setq plist (cddr plist)))
+    props))
+
+;; agent-shell-attention 尚未加载, 先声明变量以免字节编译警告.
+(defvar agent-shell-attention-show-zeros)
+(defvar agent-shell-attention-active-lighter)
+
+(defun my/agent-shell-attention-render (pending active)
+  "替代 `agent-shell-attention-render-active'：PENDING 红色，ACTIVE 黄色。
+格式仍取自 `agent-shell-attention-active-lighter'，鼠标菜单、help-echo 和
+键映射则原样继承自内建渲染器。"
+  ;; lighter 为 nil 时与内建一致: 关闭指示器 (返回空串), 不回退硬编码格式.
+  (if (or (null agent-shell-attention-active-lighter)
+          (and (zerop pending) (zerop active)
+               (not agent-shell-attention-show-zeros)))
+      ""
+    (let* ((fmt agent-shell-attention-active-lighter)
+           (m (and (string-match "\\`\\(.*?\\)%d\\(.*?\\)%d\\(.*\\)" fmt)
+                   (match-data)))
+           (prefix (if m (match-string 1 fmt) " 🤖:"))
+           (sep    (if m (match-string 2 fmt) "/"))
+           (suffix (if m (match-string 3 fmt) ""))
+           (props (my/agent-shell-attention--props-without-face
+                   (agent-shell-attention-render-active pending active)))
+           (dim (and my/agent-shell-attention-dim-zeros 'shadow))
+           (pending-face (if (and (zerop pending) dim) dim 'my/agent-shell-pending-face))
+           (active-face  (if (and (zerop active)  dim) dim 'my/agent-shell-active-face)))
+      (concat
+       (apply #'propertize prefix 'face 'shadow props)
+       (apply #'propertize (number-to-string pending) 'face pending-face props)
+       (apply #'propertize sep 'face 'shadow props)
+       (apply #'propertize (number-to-string active) 'face active-face props)
+       (apply #'propertize suffix 'face 'shadow props)))))
+
+
+(defun my/agent-shell-attention-switch-workspace (buffer)
+  "Switch to the workspace containing BUFFER before an attention jump."
+  (when (fboundp 'my-switch-to-workspace-containing-buffer)
+    (my-switch-to-workspace-containing-buffer buffer)))
+
+;;; ---------- 2. agent-shell-attention：模式栏指示器 ----------
+(use-package agent-shell-attention
+  :vc (:url "https://github.com/ultronozm/agent-shell-attention.el" :rev :newest)
+  :after agent-shell
+  :demand
+  ;; :bind (("C-z a" . agent-shell-attention-jump))
+  :config
+  (setopt agent-shell-attention-lighter " 🤖:%d"
+          agent-shell-attention-active-lighter " 🤖:%d/%d"
+          agent-shell-attention-message-prefix "[Agent]"
+          agent-shell-attention-show-zeros t
+          agent-shell-attention-render-function #'my/agent-shell-attention-render
+          agent-shell-attention-indicator-location 'global-mode-string)
+
+  (setopt agent-shell-attention-jump-show-groups t
+          ;; 管理器窗口是 dedicated side window：选中的是它时 same-window 会失败，
+          ;; 所以再加一层 some-window 兜底.
+          ;; 首个 action 把"尚无 viewport 的会话"也改道到 viewport (上游只
+          ;; 复用已存在的 viewport); 返回 nil 时按原有顺序兜底.
+          agent-shell-attention-display-buffer-action
+          ;; 形状必须是 ((FUNCTIONS...)): 外层列表包一个函数列表, display-buffer
+          ;; 才按序尝试每个函数. 写成 (f (g h) ...) 会被当成 (FUNCTION . ALIST),
+          ;; 只跑首个函数, 其余沦为被忽略的 alist 项, 兜底链 (含 across-tabs) 全失效.
+          '((my/agent-shell-attention-viewport-action
+             display-buffer-reuse-window
+             agent-shell-attention-display-buffer-across-tabs
+             display-buffer-same-window
+             display-buffer-use-some-window)))
+
+  (setopt agent-shell-attention-dashboard-buffer-name "*AI Sessions*"
+          agent-shell-attention-dashboard-max-reason-length 120
+          agent-shell-attention-dashboard-buffer-column-width 40
+          agent-shell-attention-dashboard-time-format "%Y-%m-%d %H:%M"
+          agent-shell-attention-dashboard-permission-detail-length 60)
+
+  ;; 桌面通知
+  (setopt agent-shell-attention-notify-function #'agent-shell-attention-notify-default)
+
+  ;; 跳转前切到会话所在的 workspace（函数未定义时静默跳过）
+  (add-hook 'agent-shell-attention-before-jump-hook
+            #'my/agent-shell-attention-switch-workspace)
+
+  (agent-shell-attention-mode 1))
+
+(defun my/agent-shell-manager-pending-face (s)
+  "给管理器待确认权限计数 S 着红色 `my/agent-shell-pending-face'。"
+  (if (string= (substring-no-properties s) "-")
+      s
+    (propertize (substring-no-properties s) 'face 'my/agent-shell-pending-face)))
+
+(defun my/agent-shell-manager-waiting-face (s)
+  "给管理器 \"Waiting\" 状态 S 着红色 `my/agent-shell-pending-face'。"
+  (if (string= (substring-no-properties s) "Waiting")
+      (propertize "Waiting" 'face 'my/agent-shell-pending-face)
+    s))
+
+;;; ---------- 3. agent-shell-manager：侧栏列表（放在 dashboard 之前加载） ----------
+(use-package agent-shell-manager
+  :vc (:url "https://github.com/jethrokuan/agent-shell-manager" :rev :newest)
+  :after agent-shell
+  :config
+  (setopt agent-shell-manager-side 'bottom      ; left/right/top/bottom/nil
+          agent-shell-manager-transient nil)    ; t = 动作后自动收起
+  ;; 管理器默认把"待确认权限数"标成黄色 warning、"Waiting" 用 keyword-face，
+  ;; 与"待确认=红"的约定不一致，这里改成同一个红色 face。
+  ;; 上游同时设置了 face 和 font-lock-face，substring-no-properties 会把两者一起去掉。
+  ;; 具名函数: advice-add 按符号去重, 反复加载不会叠加匿名 lambda.
+  (advice-add 'agent-shell-manager--count-pending-permissions :filter-return
+              #'my/agent-shell-manager-pending-face)
+  (advice-add 'agent-shell-manager--get-combined-status :filter-return
+              #'my/agent-shell-manager-waiting-face))
+
+;;; ---------- 4. agent-shell-dashboard：落地页 ----------
+(use-package agent-shell-dashboard
+  :vc (:url "https://github.com/wandersoncferreira/agent-shell-dashboard" :rev :newest)
+  :after agent-shell
+  ;; :bind ("C-z d" . agent-shell-dashboard)
+  :config
+  ;; 摘要命令默认是 ("claude" "-p" "--allowed-tools" ""); 改用 LiteLLM 包装,
+  ;; 避免走错账号或额度. "--allowed-tools" "" 禁止摘要进程调用任何工具, 建议保留
+  ;; (包装器不透传参数时再去掉). 此命令用于 dashboard 里按 a 生成"结论"报告;
+  ;; 下面的 excerpt-function 若保持为 excerpt-tail, "Needs you" 行不会调用它.
+  ;; 浪费 Token
+  ;; (setopt agent-shell-dashboard-summary-command
+  ;;         (list (expand-file-name "~/.local/bin/ltclaude") "-p" "--allowed-tools" ""))
+
+  ;; "Needs you" 行默认会后台调用摘要命令生成摘要; 不想要就用原文结尾.
+  ;; 想改用 LLM 摘要, 删掉这一行即可 (恢复默认 excerpt-summary).
+  (setopt agent-shell-dashboard-excerpt-function #'agent-shell-dashboard-excerpt-tail
+          agent-shell-dashboard-recent-sessions-count 6)
+
+  ;; Recent sessions: 自带扫描器假设
+  ;;   1) 转录在 <项目>/.agent-shell/transcripts/*.md;
+  ;;   2) 头部是 `**Session ID:** value'.
+  ;; 本机两者都不成立: agent-shell-dot-subdir-function 把数据改到
+  ;; ~/.cache/agent-shell/<项目>/transcripts, 当前版本写的是 YAML
+  ;; frontmatter (session_id:), org-transcript 还会写 .org. 因此自带扫描器
+  ;; 永远返回空. 下面自己扫缓存目录 + 旧项目目录, 并分别解析两种格式.
+  ;; 新写的 .org 通过 advice 补 `#+PROPERTY: Session_ID' 后即可恢复;
+  ;; advice 生效前的旧 .org 没有会话 ID, RET 改为直接打开转录文件.
+
+  ;; ISO 8601 (`started: 2026-12-04T06:28:07+08:00') 解析. 注意
+  ;; `iso8601-parse' 返回 decoded-time, 必须先 `encode-time' 再 `float-time',
+  ;; 否则会得到 1970 年附近的垃圾时间.
+  (require 'iso8601)
+  (require 'map)
+
+  (defun my/agent-shell-dashboard--parse-time (s)
+    "Parse transcript timestamp S to `float-time', or nil."
+    (when (and s (not (string-empty-p s)))
+      (or (ignore-errors
+            (float-time (encode-time (iso8601-parse s))))
+          (ignore-errors (float-time (date-to-time s))))))
+
+  (defun my/agent-shell-dashboard--frontmatter (file)
+    "Return FILE's YAML frontmatter as an alist of (KEY . VALUE).
+The frontmatter need not start at the beginning of the file:
+agent-recall's tracking hook inserts a `**Session:**' line above it."
+    (with-temp-buffer
+      (insert-file-contents file nil 0 8192)
+      (goto-char (point-min))
+      (when (re-search-forward "^---[ \t]*$" nil t)
+        (forward-line 1)
+        (when (looking-at "^[A-Za-z0-9_]+:")
+          (let (fields)
+            (while (and (not (eobp))
+                        (not (looking-at "^---[ \t]*$")))
+              (when (looking-at "^\\([A-Za-z0-9_]+\\):[ \t]*\\(.*\\)$")
+                (let ((key (match-string 1))
+                      (value (string-trim (match-string 2))))
+                  ;; YAML 字符串是 JSON 双引号形式, 时间戳是裸值.
+                  (when (and (>= (length value) 2)
+                             (string-prefix-p "\"" value)
+                             (string-suffix-p "\"" value))
+                    (setq value (condition-case nil
+                                    (json-parse-string value)
+                                  (error (substring value 1 -1)))))
+                  (push (cons key value) fields)))
+              (forward-line 1))
+            fields)))))
+
+  (defun my/agent-shell-dashboard--parse-md-transcript (file)
+    "Parse markdown transcript FILE into a dashboard session plist."
+    (let* ((fm (my/agent-shell-dashboard--frontmatter file))
+           (id (cdr (assoc "session_id" fm))))
+      (when (and id (not (string-empty-p id)))
+        (list :id id
+              :cwd (or (cdr (assoc "working_directory" fm))
+                       default-directory)
+              :agent (or (cdr (assoc "agent" fm)) "Agent")
+              :opened (my/agent-shell-dashboard--parse-time
+                       (cdr (assoc "started" fm)))
+              :file file))))
+
+  (defun my/agent-shell-dashboard--org-property (name)
+    "Return the value of `#+PROPERTY: NAME value' in the current buffer."
+    (save-excursion
+      (goto-char (point-min))
+      (when (re-search-forward
+             (format "^#\\+PROPERTY:[ \t]+%s[ \t]+\\(.+\\)$"
+                     (regexp-quote name))
+             nil t)
+        (string-trim (match-string 1)))))
+
+  (defun my/agent-shell-dashboard--org-keyword (name)
+    "Return the value of `#+NAME: value' in the current buffer."
+    (save-excursion
+      (goto-char (point-min))
+      (when (re-search-forward
+             (format "^#\\+%s:[ \t]+\\(.+\\)$" (regexp-quote name))
+             nil t)
+        (string-trim (match-string 1)))))
+
+  (defun my/agent-shell-dashboard--parse-org-transcript (file)
+    "Parse org transcript FILE into a dashboard session plist.
+Newer files carry the agent-shell session id in a `Session_ID' property
+\(see `my/agent-shell-org-transcript-add-session-id'); older ones have
+none, so `:id' is nil and the dashboard falls back to opening FILE."
+    (with-temp-buffer
+      (insert-file-contents file nil 0 8192)
+      (let ((id (my/agent-shell-dashboard--org-property "Session_ID"))
+            (cwd (my/agent-shell-dashboard--org-property
+                  "Working_Directory"))
+            (agent (my/agent-shell-dashboard--org-property "Agent"))
+            (date (my/agent-shell-dashboard--org-keyword "DATE")))
+        (when (or id cwd agent)
+          (list :id (and id (not (string-empty-p id)) id)
+                :cwd (or cwd default-directory)
+                :agent (or agent "Agent")
+                :opened (my/agent-shell-dashboard--parse-time date)
+                :file file)))))
+
+  (defun my/agent-shell-dashboard--transcript-dirs ()
+    "Return transcript directories to scan.
+Covers the customized `agent-shell-dot-subdir-function' location
+\(~/.cache/agent-shell/<project>/transcripts) and the legacy
+`<project>/.agent-shell/transcripts' dirs the dashboard discovers.
+The cache-root regexp deliberately admits dot-directories such as
+`.emacs.d' while skipping `.` and `..'."
+    (let* ((cache-root (expand-file-name "~/.cache/agent-shell"))
+           (cache-dirs
+            (when (file-directory-p cache-root)
+              (let (dirs)
+                (dolist (project (directory-files
+                                  cache-root t "\\`\\(?:[^.]\\|\\.[^.]\\)" t))
+                  (let ((dir (expand-file-name "transcripts/" project)))
+                    (when (file-directory-p dir)
+                      (push dir dirs))))
+                dirs)))
+           (legacy (when (fboundp 'agent-shell-dashboard--transcript-dirs)
+                     (ignore-errors
+                       (agent-shell-dashboard--transcript-dirs)))))
+      (delete-dups (append cache-dirs legacy))))
+
+  (defun my/agent-shell-dashboard--transcript-files (dirs)
+    "Return (FILE . MTIME) pairs for .md/.org files in DIRS, newest first."
+    (let (files)
+      (dolist (dir dirs)
+        (dolist (file (ignore-errors
+                        (directory-files dir t "\\.\\(?:md\\|org\\)\\'")))
+          (when (file-regular-p file)
+            ;; 文件可能在扫描与 stat 之间被 gc/外部进程删除; attrs 为 nil 时跳过,
+            ;; 否则抛错会被上层 ignore-errors 吞掉, 整个 Recent 段静默消失.
+            (when-let* ((attrs (file-attributes file)))
+              (push (cons file
+                          (float-time
+                           (file-attribute-modification-time attrs)))
+                    files)))))
+      (sort files (lambda (a b) (> (cdr a) (cdr b))))))
+
+  (defun my/agent-shell-dashboard--recent-sessions ()
+    "Return recent sessions from cache and legacy transcript dirs.
+Newest first, excluding live sessions and duplicate ids.  Entries from
+old org transcripts have no `:id' and are still listed so the
+transcript can be opened with RET."
+    (let ((limit (or agent-shell-dashboard-recent-sessions-count 4))
+          (live (if (fboundp 'agent-shell-dashboard--live-session-ids)
+                    (agent-shell-dashboard--live-session-ids)
+                  (make-hash-table :test 'equal)))
+          (seen (make-hash-table :test 'equal))
+          (out '()))
+      (catch 'done
+        (dolist (entry (my/agent-shell-dashboard--transcript-files
+                        (my/agent-shell-dashboard--transcript-dirs)))
+          (let* ((file (car entry))
+                 (session (ignore-errors
+                            (if (string-suffix-p ".org" file)
+                                (my/agent-shell-dashboard--parse-org-transcript
+                                 file)
+                              (my/agent-shell-dashboard--parse-md-transcript
+                               file))))
+                 (id (plist-get session :id)))
+            (when (and session
+                       (or (null id)
+                           (and (not (gethash id live))
+                                (not (gethash id seen)))))
+              ;; 先判上限再 push: limit=0 时直接返回空 (原写法 push 后才判会漏 1 条).
+              (when (>= (length out) limit) (throw 'done nil))
+              (when id (puthash id t seen))
+              (push (plist-put session :time (cdr entry)) out)))))
+      (nreverse out)))
+
+  (defun my/agent-shell-dashboard--resume-recent (session)
+    "Resume SESSION, or visit its transcript when it has no session id.
+Sessions with an id resume in their working directory via
+`agent-shell-resume-session'; old org transcripts (no `Session_ID')
+open as a plain file."
+    (let ((id (plist-get session :id))
+          (file (plist-get session :file)))
+      (cond
+       ((and id (not (string-empty-p id)))
+        (let ((default-directory (or (plist-get session :cwd)
+                                     default-directory)))
+          (agent-shell-resume-session id)))
+       (file (find-file-other-window file))
+       (t (user-error "Session has no id to resume")))))
+
+  (setopt agent-shell-dashboard-recent-sessions-function
+          #'my/agent-shell-dashboard--recent-sessions
+          agent-shell-dashboard-resume-recent-function
+          #'my/agent-shell-dashboard--resume-recent)
+
+  ;; org-transcript 只写 org-id (#+PROPERTY 里没有会话 ID), dashboard
+  ;; 无法据此恢复. 在生成头部时补上 agent-shell 的 session id; 只影响之后
+  ;; 新建的转录. 同时用 Session_ID 是否存在做幂等保护.
+  (defun my/agent-shell-org-transcript-add-session-id (header)
+    "Return org transcript HEADER with a resumable `Session_ID' property."
+    (let ((id (ignore-errors
+                (map-nested-elt (and (boundp 'agent-shell--state)
+                                     agent-shell--state)
+                                '(:session :id)))))
+      (if (and id
+               (not (string-empty-p id))
+               (not (string-match-p "^#\\+PROPERTY:[ \t]+Session_ID"
+                                    header)))
+          (replace-regexp-in-string
+           "^\\(#\\+PROPERTY:[ \t]+Working_Directory[^\n]*\\)$"
+           (concat "\\1\n#+PROPERTY: Session_ID " id)
+           header t)
+        header)))
+
+  (with-eval-after-load 'agent-shell-org-transcript
+    (advice-add 'agent-shell--org-transcript-header :filter-return
+                #'my/agent-shell-org-transcript-add-session-id))
+
+  ;; 可选：作为启动页
+  ;; (setq initial-buffer-choice #'agent-shell-dashboard)
+
+  ;; dashboard 加载时若管理器尚未加载, 就不会挂"管理器刷新→dashboard 刷新"的
+  ;; advice; 管理器加载后再补一次（--install-hooks 是幂等的）
+  (with-eval-after-load 'agent-shell-manager
+    (agent-shell-dashboard--install-hooks)))
+
+
+(use-package agent-review
+  :vc (:url "https://github.com/nineluj/agent-review" :rev :newest)
+  :after agent-shell)
+
+(defun my-permission-menu-anywhere ()
+  "Jump to the current permission requester's session window and open the menu.
+With `agent-shell-prefer-viewport-interaction', prefer an existing viewport
+buffer over the shell buffer."
+  (interactive)
+  (let* ((queue (bound-and-true-p agent-shell-permission-transient--queue))
+         ;; 跟随菜单当前请求 (--current) 而非队首: 菜单按 --current 算目标窗口,
+         ;; 跳队首会在导航过后与菜单不一致, 触发 owner-context 报错.
+         (req (or (bound-and-true-p agent-shell-permission-transient--current)
+                  (car queue)))
+         (shell (and req (agent-shell-permission-transient--request-shell-buffer req)))
+         (buf (if (and (bound-and-true-p agent-shell-prefer-viewport-interaction)
+                       (my/agent-shell-shell-buffer-p shell))
+                  (or (agent-shell-viewport--buffer :shell-buffer shell
+                                                    :existing-only t)
+                      shell)
+                shell)))
+    (unless buf (user-error "没有待处理的权限请求"))
+    (let ((window (or (get-buffer-window buf t)
+                      (display-buffer buf '(display-buffer-use-some-window)))))
+      (unless window (user-error "无法显示权限请求所在的 buffer"))
+      (select-window window)
+      (call-interactively #'agent-shell-permission-transient-menu))))
+
+(global-set-key (kbd "C-c P") #'my-permission-menu-anywhere)
+
+
+;; agent-shell-viewport 可能尚未加载, 先声明函数以免字节编译警告.
+(declare-function agent-shell-viewport--buffer "agent-shell-viewport")
+
+(defun my/agent-shell-gc-protect-viewport (shell)
+  "Protect SHELL when its viewport is on screen or has an unsent draft.
+`agent-shell-gc' only inspects the shell buffer: whether it is displayed
+and whether its prompt has unsubmitted text.  With
+`agent-shell-prefer-viewport-interaction' the shell stays hidden; the
+viewport is what the user sees and where a draft is typed, so a sweep
+could otherwise close a session in front of the user and drop its draft.
+As in `agent-shell-gc-protect-pending-input-p', whitespace alone is not
+a draft: core gives every compose buffer a layout newline unless
+`agent-shell-header-style' is `graphical'."
+  (when (and agent-shell-prefer-viewport-interaction
+             (fboundp 'agent-shell-viewport--buffer))
+    (when-let* ((viewport (agent-shell-viewport--buffer :shell-buffer shell
+                                                       :existing-only t)))
+      (or (get-buffer-window viewport 'visible)
+          (with-current-buffer viewport
+            (and (derived-mode-p 'agent-shell-viewport-edit-mode)
+                 (not (string-empty-p
+                       (string-trim (buffer-substring-no-properties
+                                     (point-min) (point-max)))))))))))
+
+(defvar my/agent-shell-gc-settings nil
+  "Enable-time `agent-shell-gc' settings currently in effect.
+`agent-shell-gc-poll-interval' is fixed when the sweep timer is created
+and `agent-shell-gc-store-file' is read when the mode is enabled.")
+
+(defun my/agent-shell-gc-enable ()
+  "Enable `agent-shell-gc-mode', restarting it only when its settings changed.
+Enabling an already enabled mode is not idempotent: it adds a second
+sweep timer and drops the reference to the first, which not even
+disabling the mode can cancel.  A sweep timer also keeps the poll
+interval it was created with.  So leave a running mode alone unless
+`my/agent-shell-gc-settings' changed, and otherwise restart it cleanly."
+  (let ((settings (list agent-shell-gc-poll-interval agent-shell-gc-store-file)))
+    (unless (and agent-shell-gc-mode (equal settings my/agent-shell-gc-settings))
+      (when agent-shell-gc-mode
+        (agent-shell-gc-mode -1))
+      ;; Cancel sweep timers leaked by an earlier enable-while-enabled.
+      (dolist (timer (copy-sequence timer-list))
+        (when (eq (timer--function timer) 'agent-shell-gc--sweep)
+          (cancel-timer timer)))
+      (agent-shell-gc-mode 1)
+      (setq my/agent-shell-gc-settings settings))))
+
+;; 垃圾清理
+(use-package agent-shell-gc
+  :vc (:url "https://github.com/izeigerman/agent-shell-gc" :rev :newest)
+  :after agent-shell
+  :config
+  (setq agent-shell-gc-idle-session-ttl (* 3 24 60 60))     ; 3 days (default: 1 day)
+  (setq agent-shell-gc-idle-worktree-ttl (* 7 24 60 60))    ; 7 days (default: nil, 不清理)
+  (setq agent-shell-gc-poll-interval (* 5 60))              ; 5 min (default: 60 s)
+  (setq agent-shell-gc-store-file "~/.cache/emacs/agent-shell-gc/state.eld")
+  ;; viewport-first 下, 在屏的是 viewport 而非 shell, 草稿也在 viewport 里.
+  (add-to-list 'agent-shell-gc-session-protect-functions
+               #'my/agent-shell-gc-protect-viewport)
+  ;; 重复加载本文件时不再叠加 sweep 定时器; 轮询间隔或存储文件改了才会重启.
+  (my/agent-shell-gc-enable))
+
+;; agent-recall 尚未加载, 先声明变量以免字节编译警告.
+(defvar agent-recall-extra-transcript-dirs)
+(defvar agent-recall-search-function)
+(defvar agent-recall-browse-sort)
+
+(defun my-agent-recall--cache-transcript-dirs ()
+  "Return agent-recall entries for agent-shell's cached transcripts.
+`agent-shell-dot-subdir-function' stores transcripts under
+~/.cache/agent-shell/<project>/transcripts instead of the conventional
+<project>/.agent-shell/transcripts, so `agent-recall-search-paths'
+cannot discover them; index those directories directly."
+  (let ((root (expand-file-name "~/.cache/agent-shell")))
+    (when (file-directory-p root)
+      (delq nil
+            (mapcar
+             (lambda (project)
+               (let ((dir (expand-file-name "transcripts/" project)))
+                 (when (file-directory-p dir)
+                   (list :dir dir
+                         :project (file-name-nondirectory
+                                   (directory-file-name project))))))
+             (directory-files root t "\\`\\(?:[^.]\\|\\.[^.]\\)" t))))))
+
+(defun my-agent-recall-refresh-transcript-dirs (&rest _)
+  "Refresh `agent-recall-extra-transcript-dirs' from agent-shell's cache.
+Append cache-derived entries to existing ones (dedup) rather than replacing,
+so user-configured extra transcript dirs are preserved across reload/reindex."
+  (setq agent-recall-extra-transcript-dirs
+        (delete-dups
+         (append (my-agent-recall--cache-transcript-dirs)
+                 agent-recall-extra-transcript-dirs))))
+
+(defun my-agent-recall--consult-globs ()
+  "Return `agent-recall-file-patterns' as double-quoted ripgrep --glob args.
+Double quotes are stripped correctly by consult's `split-string-and-unquote',
+unlike the backslashes from `shell-quote-argument' (which rg then sees as a
+literal \\*.md, matching nothing)."
+  (mapconcat (lambda (pat) (format "--glob \"%s\"" pat))
+             (agent-recall--file-patterns) " "))
+
+(use-package agent-recall
+  :ensure t
+  ;; agent-recall 加载时会 (require 'agent-shell); 延迟到首次用时,
+  ;; 避免把整个 `:after agent-shell' 栈拖进启动流程.
+  :defer t
+  ;; 自动把会话 ID 写进转录头, 让 browse/resume 能直接恢复会话.
+  :hook (agent-shell-mode . agent-recall-track-sessions)
+  :config
+  (my-agent-recall-refresh-transcript-dirs)
+  ;; consult-ripgrep: 活搜索 + consult 预览; modified-desc: 恢复过的会话排最前.
+  (setq agent-recall-search-function 'consult-ripgrep
+        agent-recall-browse-sort 'modified-desc)
+  ;; 上游 glob 用 `shell-quote-argument', 反斜杠被 consult 原样保留导致零命中;
+  ;; override 成双引号修复. 该函数仅 consult 路径调用, 不影响其他后端, 且同时
+  ;; 修好 search 与 search-live (后者 consult 已装时也回退到 consult-ripgrep).
+  ;; 依赖包内 double-hyphen API, 上游改名时需跟进.
+  (advice-add 'agent-recall--file-patterns-as-globs :override
+              #'my-agent-recall--consult-globs)
+  ;; 运行期可能出现新的项目目录, reindex 前重新扫描一次.
+  (advice-add 'agent-recall-reindex :before
+              #'my-agent-recall-refresh-transcript-dirs))
 
 (provide 'init-ai)
 ;;; init-ai.el ends here

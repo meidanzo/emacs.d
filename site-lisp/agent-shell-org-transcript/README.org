@@ -1,0 +1,117 @@
+#+TITLE: agent-shell-org-transcript
+
+Org-mode transcript support for [[https://github.com/xenodium/agent-shell][agent-shell]].
+
+Saves agent-shell conversation transcripts as =.org= files, with content
+converted from markdown to org-mode format (headings, code blocks,
+block quotes, bold).
+
+By default, transcripts follow a customized
+=agent-shell-dot-subdir-function= (for example, a cache directory per
+project) and are written to its =transcripts= subdirectory.  When that
+function is still agent-shell's default, or when you opt out, transcripts
+fall back to =agent-shell-org-transcript-directory= and then
+=org-roam-directory=.
+
+* Requirements
+
+- Emacs 29.1+
+- [[https://github.com/xenodium/agent-shell][agent-shell]] 0.50.1+
+
+* Installation
+
+** With =use-package= and =straight.el=
+
+#+begin_src emacs-lisp
+(use-package agent-shell-org-transcript
+  :straight (:host github :repo "lllShamanlll/agent-shell-org-transcript")
+  :after agent-shell)
+#+end_src
+
+** With MELPA
+
+Once available on MELPA:
+
+#+begin_src emacs-lisp
+(use-package agent-shell-org-transcript
+  :after agent-shell)
+#+end_src
+
+* Configuration
+
+The transcript directory is resolved at shell start, with this
+precedence:
+
+1. If =agent-shell-dot-subdir-function= has been customized (it is not
+   =agent-shell--dot-subdir-in-repo=) and
+   =agent-shell-org-transcript-use-agent-shell-dot-subdir= is non-nil,
+   use the =transcripts= subdirectory that function resolves.
+2. Otherwise use =agent-shell-org-transcript-directory= when set.
+3. Otherwise use =org-roam-directory= when bound.
+
+For example, if agent-shell already stores its data in a cache directory
+per project:
+
+#+begin_src emacs-lisp
+(setq agent-shell-dot-subdir-function
+      (lambda (subdir)
+        (expand-file-name
+         (file-name-concat "~/.cache/agent-shell"
+                           (file-name-nondirectory
+                            (directory-file-name (agent-shell-cwd)))
+                           subdir))))
+#+end_src
+
+then org transcripts go to
+=~/.cache/agent-shell/<project>/transcripts/=.  To force the old
+=org-roam-directory= behaviour even when =agent-shell-dot-subdir-function=
+is customized:
+
+#+begin_src emacs-lisp
+(setq agent-shell-org-transcript-use-agent-shell-dot-subdir nil)
+#+end_src
+
+To always use a specific notes directory instead:
+
+#+begin_src emacs-lisp
+(setq agent-shell-org-transcript-directory "~/notes/agent-shell/")
+#+end_src
+
+The package only claims =agent-shell-transcript-file-path-function=
+when it still holds agent-shell's default or this package's own
+function.  If you set your own transcript path function, it is left
+untouched.
+
+* How it works
+
+Loading the package installs advice on two internal agent-shell
+functions.  The advice is inactive unless the transcript file path
+ends in =.org=, so users not using org transcripts are unaffected.
+
+When active:
+
+- A new transcript file gets an org-id, =#+TITLE:=, =#+DATE:=,
+  =#+FILETAGS:=, and =#+PROPERTY:= fields so org-roam can index and
+  filter it by agent name and project.
+- Each appended chunk of text is converted: markdown ATX headers
+  become org headings, code fences become =#+begin_src= blocks, block
+  quotes become =#+begin_quote= blocks, and =**bold**= becomes =*bold*=.
+
+* Migrating existing transcripts
+
+If you have existing markdown transcripts from =agent-shell= (stored
+in =.agent-shell/transcripts/= directories), run:
+
+#+begin_src emacs-lisp
+M-x agent-shell-org-transcript-migrate
+#+end_src
+
+You will be prompted for a root directory.  The command finds all
+=.agent-shell/transcripts/*.md= files under it, shows a preview, asks
+for confirmation, then converts and moves them to the configured org
+directory.  Empty =.agent-shell/= directories are cleaned up
+automatically.
+
+* License
+
+GPL-3.0-or-later.  See [[file:LICENSE][LICENSE]].
