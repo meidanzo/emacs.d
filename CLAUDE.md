@@ -1,77 +1,89 @@
 # Emacs 配置开发规则
 
+本文件只保留无法机械检查的过程规则。静态检查已转移到 `make lint`
+（CI 每次执行）与 `make compile`，见 Makefile 与 .github/workflows/test.yml。
+
 ## 1. 通用规则
 
-- 使用地道的 Emacs Lisp。
-- 遵循 GNU Emacs Lisp 约定。
+- 使用地道、符合 GNU 约定的 Emacs Lisp（docstring 约定由 `make lint`
+  的 checkdoc 项强制；风格仍需人工）。
 - 保持现有配置架构。
+- 修改 Emacs 配置数据时用 Lisp 读写，不做字符串替换（例如提示历史文件）。
 - 不要修改无关的配置文件。
 - 避免不必要的包依赖。
 - 除非明确要求，否则保持现有行为。
-- 当我需要查询库/API 文档、生成代码、获取安装或配置步骤时, 请始终自动使用 Context7, 无需等待我明确提出要求。
 
-## 2. 代码质量
+## 2. 代码质量（自动检查，无需人工逐条核对）
 
-- 检查括号和语法。
-- 检查字节编译警告。
-- 遵循 Checkdoc 约定。
-- 避免使用过时的 Emacs Lisp 函数。
-- 检查包兼容性。
-- 检查变量和函数命名。
+`make lint` 强制：
+
+- 括号与语法：所有 .el 文件可被完整 read（原 `check-parens` 对字符
+  字面量有误报，见 tests/lint.el）。
+- Checkdoc：每个文件的实际 issue 数（计数见 tests/lint.el 的
+  lint-count-checkdoc）不得超过 tests/checkdoc-baseline.eld 基线；
+  基线经 `make lint-baseline` 重新生成。新增代码零新增债务，
+  新文件必须零 issue。
+- 过时函数：`make compile` 对 obsolete 警告硬失败
+  （豁免见 tests/obsolete-whitelist.eld）。
+- 包兼容性：lisp/ 里每个 use-package/require 必须在 elpa 或 site-lisp
+  中可解析；site-lisp 头部的 Emacs 版本要求不得超过运行版本。
+- 重复配置：重复 setq（同变量不同值）、重复 defun、同一键绑不同命令、
+  重复 advice 一律失败（白名单 tests/dup-whitelist.eld）。键位只静态
+  扫描顶层 form 的 define-key/global-set-key/evil-define-key/
+  general-define-key/my-comma-leader-def 五种写法（global-set-key
+  视作 define-key global-map）；嵌套或计算式绑定不在覆盖内。
+- 测试脚本放置：ert-deftest 只允许出现在 tests/ 与 lisp/test-ide-config.el。
+
+`make compile`（pre-commit 与 CI 已跑）继续报告 byte-compile 警告数；
+当前基线 383，只增不减为佳。变量与函数命名仍需人工留意。
 
 ## 3. 测试
 
-- 对可测试函数使用 ERT。
-- 使用批处理 Emacs 运行测试。
-- 尽可能测试配置加载。
-- 检查依赖项和包可用性。
-- 绝不在未实际运行的情况下声称测试通过。
+选型与范围：
+- 对可测试函数使用 ERT。是否能用 ERT 的判断要有依据；
+  可以用 ERT 的，使用 ERT。
+- 不能用 ERT（依赖真实 daemon、窗口、定时器，或涉及交互行为）时，
+  用 elate 沙箱实测（可用 `elate_run_script` 场景）或集成冒烟测试，
+  并告知用户换了测试方法。
+- "只修改某个文件"不自动等于"禁止新增测试"。
+  如果补测试需要新增文件或超出修改范围，先询问，不要自行猜测。
+- 对于测试要求和实际不符的，需要用户决断。
+
+运行（怎么跑）：
+- 经项目测试入口运行 ERT（入口内部可用 batch Emacs）。
+- 隔离加载验证走项目自带 test/build 入口；没有入口时用 elate 沙箱。
+- 改完在活会话经 `emacsclient` eval 确认 (例外见 "batch Emacs 例外" 节)。
+- 尽可能测试配置加载；检查依赖项和包可用性。
+- 绝不在没有实际运行证据的情况下声称测试通过。
+
+报告：
+- 最终报告写明新增的 ERT/集成测试（或为什么不适合新增）
+  以及剩余的 byte-compile 警告。
 
 ## 4. 代码审查
 
+- 审查 Emacs 配置时另起终端 daemon 验证，避免污染用户活会话。
 - 审查完整的 Git diff。
 - 检查非预期的行为变更。
-- 检查重复配置。
-- 检查加载顺序和依赖关系。
-- 检查钩子和建议（advice）。
+- 检查重复配置（已由 `make lint` 覆盖）。
+- 检查加载顺序和依赖关系（依赖可解析已由 `make lint` 覆盖；
+  加载顺序仍需人工）。
+- 检查钩子和建议（advice）（重复 advice 已由 `make lint` 覆盖）。
 - 检查性能影响。
 - 报告潜在的兼容性问题。
 
-## 5. 最终报告
+## 5. Emacs 测试脚本与沙箱
 
-报告：
-1. 修改的文件。
-2. 所做的更改。
-3. 执行的测试。
-4. 测试结果。
-5. 剩余的警告。
-6. 潜在风险。
-
-## 6. 测试与审查（Emacs 专属）
-
-- 对于 Emacs，是否能使用 ERT 测试的判断需要有依据。
-  不能使用 ERT 测试、需要换别的测试方法时，需要告知用户。
-  可以使用 ERT 测试的，使用 ERT 测试。
-- 在真实环境里走真实入口。
-  验证时要用和用户一致的环境，并走实际的命令入口，
-  而不是调用内部函数拼出一个场景。
-  例如审查 Emacs 配置时使用终端 daemon。
-- 依赖真实 daemon、窗口、定时器的部分，使用 elate 或集成冒烟测试。
-- 对于测试要求和实际不符的，需要用户决断。
-- “只修改某个文件”不自动等于“禁止新增测试”。
-  如果补测试需要新增文件或超出修改范围，先询问，不要自行猜测。
-
-## 7. Emacs 测试脚本
-
-- Emacs 的测试脚本放入该项目的 tests 目录。
-  ~/.emacs.d 项目即 ~/.emacs.d/tests。
+- Emacs 的测试脚本放入该项目的 tests 目录。~/.emacs.d 项目即
+  ~/.emacs.d/tests（位置由 `make lint` 强制）。
 - 同时更新 Makefile、测试入口等相关文件。
-- 不放进 Hook 自动执行。
+- 交互式测试脚本（elate 场景等）不放进 Hook 自动执行；
+  pre-commit 只跑批处理 make test。
+- elate 沙箱：复制真实配置，只有包目录指向真实 elpa；运行后检查
+  真实 elpa 未被修改。
 
-## 8. batch Emacs 例外
+## 6. batch Emacs 例外
 
-- 允许 emacs --batch -Q 做只读解析、括号检查、byte-compile 检查等操作。
+- 只读解析、括号检查、byte-compile 检查优先走项目入口或 `emacsclient`；两者都不可用时，才允许 `emacs --batch -Q`。
 - 必须带超时，不加载用户配置，不连接 daemon，不 load 被检查文件。
-- 这是对“只用 emacsclient”规则的明确例外，仅限上述用途。
-- 如果项目已有冷编译/byte-compile 检查入口，优先复用项目入口。
-  没有可用入口时，才使用上述 batch 例外。
+- 这是对"只用 emacsclient"规则的明确例外，仅限上述用途。

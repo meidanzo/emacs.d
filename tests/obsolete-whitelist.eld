@@ -1,0 +1,10 @@
+init-evil\.el:.*‘evil-ex-command-window’
+init-company\.el:.*‘company-complete-number’
+init-company\.el:.*‘company-auto-commit’
+init-company\.el:.*‘company-auto-commit-chars’
+init-company\.el:.*‘company-show-numbers’
+init-company\.el:.*‘company-auto-complete’
+init-company\.el:.*‘ispell-look-p’
+init-LaTeX-mode\.el:.*‘yas--snippets-at-point’
+init-git\.el:.*‘git-gutter:clear’
+init-git\.el:.*‘git-gutter:toggle’

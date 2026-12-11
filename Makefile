@@ -4,7 +4,7 @@ PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
 
-.PHONY: test clean githooks spellcheck compile install
+.PHONY: test clean githooks spellcheck compile install lint mutation lint-baseline
 
 # Delete byte-compiled files etc.
 clean:
@@ -26,6 +26,10 @@ spellcheck:
 # Compile the personal Lisp files.  `byte-compile-file' reports syntax
 # errors by returning nil while Emacs still exits 0, so collect those
 # failures and fail only on them; warnings are counted, not fatal.
+# Obsolete usage is the exception: any obsolete function/variable
+# warning not matched by tests/obsolete-whitelist.eld (one anchored
+# grep -E pattern per line, no comments; format: file:.*‘symbol’)
+# fails the target.
 compile: install
 	@log=$$(mktemp); \
 	$(EMACS) $(EMACS_BATCH_OPTS) \
@@ -42,6 +46,13 @@ compile: install
 	  exit 1; \
 	fi; \
 	warnings=$$(grep -c "Warning:" $$log || true); \
+	obsolete=$$(grep -E "‘[^’]*’ is an obsolete (function|variable)|avoid ‘[^’]*’" $$log | grep -vE -f tests/obsolete-whitelist.eld || true); \
+	if [ -n "$$obsolete" ]; then \
+	  echo "New obsolete usage (whitelist: tests/obsolete-whitelist.eld):"; \
+	  echo "$$obsolete"; \
+	  rm -f $$log; \
+	  exit 1; \
+	fi; \
 	echo "Byte-compile OK ($$warnings warning(s))"; \
 	rm -f $$log
 
@@ -49,3 +60,19 @@ compile: install
 test: compile spellcheck
 	@$(EMACS) $(EMACS_BATCH_OPTS) -l init.el -l tests/emacs.d-test.el
 	@$(EMACS) -Q --batch -l lisp/test-ide-config.el -f ert-run-tests-batch-and-exit
+
+# Run static lint checks converted from CLAUDE.md rules
+# (tests/lint.el: parse, checkdoc baseline, dependency resolution,
+# duplicate config, test placement).
+lint:
+	@$(EMACS) --batch -Q -l tests/lint.el -f ert-run-tests-batch-and-exit
+
+# Mutation-test the lint checks: inject each violation into a sandbox
+# copy and require the corresponding check to catch it (tests/mutation-test.sh).
+mutation:
+	@sh tests/mutation-test.sh
+
+# Regenerate tests/checkdoc-baseline.eld from the current tree (uses
+# the same counter as the lint check itself).
+lint-baseline:
+	@$(EMACS) --batch -Q -l tests/lint.el --eval "(lint-generate-checkdoc-baseline)"
