@@ -1083,6 +1083,7 @@ interval it was created with.  So leave a running mode alone unless
 
 ;; agent-recall 尚未加载, 先声明变量以免字节编译警告.
 (defvar agent-recall-extra-transcript-dirs)
+(defvar agent-recall-index-file)
 (defvar agent-recall-search-function)
 (defvar agent-recall-browse-sort)
 
@@ -1126,6 +1127,11 @@ literal \\*.md, matching nothing)."
   ;; agent-recall 加载时会 (require 'agent-shell); 延迟到首次用时,
   ;; 避免把整个 `:after agent-shell' 栈拖进启动流程.
   :defer t
+  ;; 索引只是可重建的转录元数据, 放到 ~/.cache/emacs 下, 不污染 ~/.emacs.d;
+  ;; 搜索用的符号链接目录由包在索引文件旁自动生成.
+  :init
+  (setq agent-recall-index-file
+        (expand-file-name "~/.cache/emacs/agent-recall/index.el"))
   ;; 自动把会话 ID 写进转录头, 让 browse/resume 能直接恢复会话.
   :hook (agent-shell-mode . agent-recall-track-sessions)
   :config
