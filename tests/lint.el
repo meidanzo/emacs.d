@@ -142,18 +142,29 @@ baseline is treated as allowed-zero, so new files must be clean."
 
 (defun lint-elpa-load-path ()
   "Return load-path entries covering elpa/, site-lisp/ and lisp/.
-Signal a clear precondition error when elpa/ is missing."
-  (let* ((elpa (expand-file-name "elpa" lint-root))
+Elpa packages are looked up in the repo's own elpa/ (the local
+layout) and in `package-user-dir's default location
+(`locate-user-emacs-file \"elpa\"'), which is where `make install'
+actually installs packages when the checkout is not the user's
+~/.emacs.d (as on CI: package.el computes `package-user-dir'
+before init.el redirects `user-emacs-directory').  Signal a clear
+precondition error only when neither exists."
+  (let* ((repo-elpa (expand-file-name "elpa" lint-root))
+         (home-elpa (locate-user-emacs-file "elpa"))
+         (elpa-dirs (delete-dups (cl-remove-if-not #'file-directory-p
+                                                  (list repo-elpa home-elpa))))
          (site-lisp (expand-file-name "site-lisp" lint-root))
          paths)
-    (unless (file-directory-p elpa)
-      (error "elpa/ missing — run make install first"))
-    (dolist (dir (directory-files elpa t "^[^.]"))
-      (when (file-directory-p dir) (push dir paths)))
+    (unless elpa-dirs
+      (error "no elpa/ directory found (checked %s and %s) — run make install first"
+             repo-elpa home-elpa))
+    (dolist (dir elpa-dirs)
+      (dolist (pkg (directory-files dir t "^[^.]"))
+        (when (file-directory-p pkg) (push pkg paths))))
     (dolist (dir (directory-files site-lisp t "^[^.]"))
       (when (file-directory-p dir) (push dir paths)))
     (push (expand-file-name "lisp" lint-root) paths)
-    paths))
+    (delete-dups paths)))
 
 (defun lint-resolve (name)
   "Non-nil if feature/package NAME resolves on `load-path'."
