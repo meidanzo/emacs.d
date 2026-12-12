@@ -700,4 +700,32 @@ before the delimiter line; the advice must not pull it forward."
       (my/agent-shell-gc-enable)
       (should (equal (nreverse calls) '(-1 1))))))
 
+;;; agent-shell-dashboard 快捷键
+
+(ert-deftest my-agent-shell-dashboard-keybindings ()
+  "Bind the dashboard to the chosen evil and emacs-state keys."
+  (should (commandp 'my-agent-shell-dashboard))
+  (should (eq (lookup-key global-map (kbd "C-c o d"))
+              'my-agent-shell-dashboard))
+  (should (eq (lookup-key evil-normal-state-map (kbd ", s d"))
+              'my-agent-shell-dashboard))
+  (should (eq (lookup-key evil-visual-state-map (kbd ", s d"))
+              'my-agent-shell-dashboard)))
+
+(ert-deftest my-agent-shell-dashboard-requires-agent-shell-first ()
+  "Load agent-shell before calling the dashboard command.
+The dashboard's autoload requires agent-shell itself; loading it
+first keeps the `use-package :after' handler from re-entering the
+dashboard file and evaluating the package twice."
+  (let (calls)
+    (cl-letf (((symbol-function 'require)
+               (lambda (feature &rest _args)
+                 (push feature calls)
+                 nil))
+              ((symbol-function 'agent-shell-dashboard)
+               (lambda ()
+                 (push 'dashboard calls))))
+      (my-agent-shell-dashboard))
+    (should (equal (nreverse calls) '(agent-shell dashboard)))))
+
 (ert-run-tests-batch-and-exit)

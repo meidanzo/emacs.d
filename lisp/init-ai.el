@@ -1075,6 +1075,30 @@ open as a plain file."
   (with-eval-after-load 'agent-shell-manager
     (agent-shell-dashboard--install-hooks)))
 
+;; 任意 buffer 快速打开 dashboard:
+;;   - evil normal/visual 态: ", s d" (Shell Dashboard)
+;;   - emacs 态: "C-c o d" (Open Dashboard)
+;; dashboard 是包自带 autoload; agent-shell 已加载时 use-package 的
+;; :after 会提前加载它. 先 require agent-shell 再调用: 否则 autoload
+;; 加载 dashboard 的过程中会触发 :after 处理器重入同一个文件, 把包
+;; 求值两次.
+(defun my-agent-shell-dashboard ()
+  "Open the agent-shell dashboard from any buffer.
+Require `agent-shell' first so the dashboard's `use-package :after'
+handler cannot re-enter the dashboard file while its autoload is
+still loading it."
+  (interactive)
+  (require 'agent-shell)
+  (agent-shell-dashboard))
+
+;; `my-comma-leader-def' 是宏且定义于 init-evil.el; 运行期再展开, 避免
+;; init-ai.el 单独字节编译时把宏调用编成普通函数调用 (同 init-ide.el).
+(with-eval-after-load 'init-evil
+  (eval (macroexpand
+         '(my-comma-leader-def
+           "sd" #'my-agent-shell-dashboard))))
+(global-set-key (kbd "C-c o d") #'my-agent-shell-dashboard)
+
 
 (use-package agent-review
   :vc (:url "https://github.com/nineluj/agent-review" :rev :newest)
