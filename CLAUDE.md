@@ -41,7 +41,7 @@
 - 测试脚本放置：ert-deftest 只允许出现在 tests/ 与 lisp/test-ide-config.el。
 
 `make compile`（pre-commit 与 CI 已跑）继续报告 byte-compile 警告数；
-当前基线 383，理想趋势是只减不增。新增代码不应引入新警告。变量与函数命名仍需人工留意。
+当前基线 374，理想趋势是只减不增。新增代码不应引入新警告。变量与函数命名仍需人工留意。
 
 ## 3. 测试
 
@@ -79,6 +79,8 @@
 - 审查 Emacs 配置时用隔离 daemon（`make test-matrix`）或 elate 验证，
   避免污染用户活会话；需要交互行为（键、minibuffer、transient）时用 elate。
 - 审查完整的 Git diff。
+- 复审输入包含完整 diff、被改文件全文及其 require/加载链（含 elpa 包源码），
+  不能只给 diff。
 - 检查非预期的行为变更。
 - 检查重复配置（已由 `make lint` 覆盖）。
 - 检查加载顺序和依赖关系（依赖可解析已由 `make lint` 覆盖；
@@ -89,6 +91,8 @@
   `with-eval-after-load`/`eval-and-compile`/native-comp 的时机。
 - 检查 ERT/集成测试是否写真实配置、elpa、网络或用户状态；
   测试必须使用临时目录/沙箱并清理。
+- 涉及运行时行为的复审结论须附最小复现（ERT 或 elate 场景），
+  主会话复现后再采纳。
 - 检查版本条件与 `init.el` 的 minver 一致；当前最低版本是 29.1，
   不得写低于 29.1 的分支；若要升到 30.1，先改 minver 并清理旧分支。
 - 检查性能影响。
@@ -113,5 +117,14 @@
 - 只读解析、括号检查、byte-compile 检查优先走项目入口或 `emacsclient`；两者都不可用时，才允许 ad-hoc `emacs --batch -Q`。
 - 项目自带 test/build 入口（`make test`、`make test-matrix`、`make compile`）
   可以加载配置；本例外只限制 ad-hoc batch 检查。
-- ad-hoc 检查必须带超时，不加载用户配置，不连接用户 daemon，不 load 被检查文件。
+- ad-hoc 检查必须带超时，不加载用户配置，不连接用户 daemon，不 load 被检查文件
+  （byte-compile 检查除外：编译会求值被编译文件的部分顶层 form，
+  如 require、eval-and-compile，做不到零执行）。
 - 这是对"只用 emacsclient"规则的明确例外，仅限上述用途。
+
+## 7. 第三方源码（site-lisp）
+
+- 修改 site-lisp/ 第三方源码前，先说明上游项目/版本（文件头 Package-Version/URL
+  或 git 历史）与本次本地改动范围，便于后续合并上游。
+- 修改第三方源码时保留原有的 lexical-binding、Copyright/SPDX 头部和
+  ;;;###autoload cookie，不要顺手补齐缺失的 header。
