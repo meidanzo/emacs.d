@@ -1,10 +1,12 @@
 SHELL = /bin/sh
 EMACS ?= emacs
+EMACSCLIENT ?= emacsclient
+ELATE ?= elate
 PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
 
-.PHONY: test clean githooks spellcheck compile install lint mutation lint-baseline
+.PHONY: test test-matrix test-elate clean githooks spellcheck compile install lint mutation lint-baseline
 
 # Delete byte-compiled files etc.
 clean:
@@ -60,6 +62,21 @@ compile: install
 test: compile spellcheck
 	@$(EMACS) $(EMACS_BATCH_OPTS) -l init.el -l tests/emacs.d-test.el
 	@$(EMACS) -Q --batch -l lisp/test-ide-config.el -f ert-run-tests-batch-and-exit
+
+# Exercise the real init in batch, direct TTY, daemon, and daemon-client
+# modes; direct GUI and daemon+GUI run under Xvfb when Emacs has X support.
+# This covers the daemonp/display-graphic-p branches that plain batch or
+# daemon-only tests cannot both see.  CI runs the headless part; GUI runs
+# locally.  pre-commit does not run this target.
+test-matrix: install
+	@EMACS="$(EMACS)" EMACSCLIENT="$(EMACSCLIENT)" sh tests/startup-matrix.sh
+
+# Interactive smoke test on the real config in an elate TTY sandbox.
+# Requires elate on PATH; not part of pre-commit or CI.  The scenario
+# harness copies the config and elpa into the sandbox; this target
+# verifies the real elpa was not modified.
+test-elate: install
+	@ELATE="$(ELATE)" sh tests/elate/run.sh
 
 # Run static lint checks converted from CLAUDE.md rules
 # (tests/lint.el: parse, checkdoc baseline, dependency resolution,
