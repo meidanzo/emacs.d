@@ -518,8 +518,10 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
                      (lambda (file) (setq added file)))
                     ((symbol-function 'message) (lambda (&rest _args) nil)))
             (my-gptel-add-project-context)
-            (should (equal (directory-file-name added)
-                           (directory-file-name root)))
+            ;; `locate-dominating-file' abbreviates paths under `~'
+            ;; (see its implementation), so compare expanded names.
+            (should (equal (directory-file-name (expand-file-name added))
+                           (directory-file-name (expand-file-name root))))
             (setq added nil)
             (delete-directory (expand-file-name ".git" root))
             (cl-letf (((symbol-function 'locate-dominating-file)
