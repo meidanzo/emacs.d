@@ -12,6 +12,7 @@ set -u
 REPO=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
 SCENARIO=$REPO/tests/elate/interactive.eld
 ELATE=${ELATE:-elate}
+ELPA_DIR=${ELPA_DIR:-$REPO/elpa}
 TIMEOUT=${ELATE_TIMEOUT:-300}
 
 MARK=
@@ -41,21 +42,21 @@ trap 'exit 143' TERM
 command -v "$ELATE" >/dev/null 2>&1 \
   || { echo "elate not found; install it or use uvx elate" >&2; exit 1; }
 [ -f "$SCENARIO" ] || { echo "missing $SCENARIO" >&2; exit 1; }
-[ -d "$REPO/elpa" ] || { echo "elpa/ missing; run make install first" >&2; exit 1; }
+[ -d "$ELPA_DIR" ] || { echo "elpa missing: $ELPA_DIR (run make install first)" >&2; exit 1; }
 
 MARK=$(mktemp) || exit 1
 OUT=$(mktemp) || exit 1
 ELATE_HOME=$(mktemp -d) || exit 1
 mkdir -p "$ELATE_HOME/tmp" || exit 1
 TMPDIR="$ELATE_HOME/tmp"
-export ELATE_HOME TMPDIR
+export ELATE_HOME ELPA_DIR TMPDIR
 
 timeout --kill-after=5 "$TIMEOUT" "$ELATE" --json run "$SCENARIO" >"$OUT" 2>&1
 status=$?
 cat "$OUT"
 
-if find "$REPO/elpa" -newer "$MARK" -print -quit 2>/dev/null | grep -q .; then
-  echo "real elpa/ was modified by the elate scenario" >&2
+if find "$ELPA_DIR" -newer "$MARK" -print -quit 2>/dev/null | grep -q .; then
+  echo "elpa was modified by the elate scenario" >&2
   exit 1
 fi
 

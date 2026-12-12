@@ -10,12 +10,14 @@
 
 (let* ((here (file-name-directory (or load-file-name buffer-file-name)))
        (repo (expand-file-name "../.." here))
-       (sandbox (expand-file-name "~/elate-config/emacs.d")))
+       (sandbox (expand-file-name "~/elate-config/emacs.d"))
+       (elpa-dir (or (getenv "ELPA_DIR")
+                     (expand-file-name "elpa" repo))))
   (make-directory sandbox t)
   (setq my-ask-elpa-mirror nil
         my-treesit-auto-install-grammars nil
         my-color-themes nil)
-  (copy-directory (expand-file-name "elpa" repo)
+  (copy-directory elpa-dir
                   (expand-file-name "elpa" sandbox) nil t t)
   (setq package-user-dir (expand-file-name "elpa" sandbox))
   (require 'package)

@@ -2,6 +2,7 @@ SHELL = /bin/sh
 EMACS ?= emacs
 EMACSCLIENT ?= emacsclient
 ELATE ?= elate
+ELPA_DIR ?= $(HOME)/.emacs.d/elpa
 PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
@@ -69,14 +70,14 @@ test: compile spellcheck
 # daemon-only tests cannot both see.  CI runs the headless part; GUI runs
 # locally.  pre-commit does not run this target.
 test-matrix: install
-	@EMACS="$(EMACS)" EMACSCLIENT="$(EMACSCLIENT)" sh tests/startup-matrix.sh
+	@ELPA_DIR="$(ELPA_DIR)" EMACS="$(EMACS)" EMACSCLIENT="$(EMACSCLIENT)" sh tests/startup-matrix.sh
 
 # Interactive smoke test on the real config in an elate TTY sandbox.
 # Requires elate on PATH; not part of pre-commit or CI.  The scenario
 # harness copies the config and elpa into the sandbox; this target
 # verifies the real elpa was not modified.
 test-elate: install
-	@ELATE="$(ELATE)" sh tests/elate/run.sh
+	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" sh tests/elate/run.sh
 
 # Run static lint checks converted from CLAUDE.md rules
 # (tests/lint.el: parse, checkdoc baseline, dependency resolution,

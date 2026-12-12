@@ -22,6 +22,7 @@
 set -u
 
 REPO=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+ELPA_DIR=${ELPA_DIR:-$REPO/elpa}
 EMACS=${EMACS:-emacs}
 EMACSCLIENT=${EMACSCLIENT:-emacsclient}
 START_TIMEOUT=${MATRIX_START_TIMEOUT:-120}
@@ -128,8 +129,8 @@ check_elisp() {
 }
 
 check_elpa_untouched() {
-  if find "$REPO/elpa" -newer "$MARK" -print -quit 2>/dev/null | grep -q .; then
-    fail "real elpa/ was modified by the startup matrix"
+  if find "$ELPA_DIR" -newer "$MARK" -print -quit 2>/dev/null | grep -q .; then
+    fail "elpa/ was modified by the startup matrix"
   fi
 }
 
@@ -155,8 +156,8 @@ make_sandbox() {
     || fail "copy lisp/site-lisp"
   [ -f "$SANDBOX/init.el" ] || fail "init.el missing from sandbox"
   [ -f "$SANDBOX/early-init.el" ] || fail "early-init.el missing from sandbox"
-  [ -d "$REPO/elpa" ] || fail "elpa/ missing; run make install first"
-  cp -a "$REPO/elpa" "$SANDBOX/elpa" || fail "copy elpa"
+  [ -d "$ELPA_DIR" ] || fail "elpa missing: $ELPA_DIR (run make install first)"
+  cp -a "$ELPA_DIR" "$SANDBOX/elpa" || fail "copy elpa"
   rm -f "$SANDBOX/elpa/package-quickstart.el"
 
   # Load the real early-init after pointing package-user-dir at the copied
