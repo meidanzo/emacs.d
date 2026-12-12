@@ -5,12 +5,13 @@
 # wrapper gives the run a private ELATE_HOME, so every session directory
 # and process belongs to this run; cleanup kills those processes and
 # removes the whole home.  It also verifies the repository's elpa was not
-# modified.  Entry: make test-elate.
+# modified.  Entry: make test-elate (interactive.eld) and
+# make test-elate-dashboard (dashboard.eld); SCENARIO overrides the file.
 
 set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd) || exit 1
-SCENARIO=$REPO/tests/elate/interactive.eld
+SCENARIO=${SCENARIO:-$REPO/tests/elate/interactive.eld}
 ELATE=${ELATE:-elate}
 ELPA_DIR=${ELPA_DIR:-$REPO/elpa}
 TIMEOUT=${ELATE_TIMEOUT:-300}

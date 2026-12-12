@@ -1086,10 +1086,13 @@ open as a plain file."
   "Open the agent-shell dashboard from any buffer.
 Require `agent-shell' first so the dashboard's `use-package :after'
 handler cannot re-enter the dashboard file while its autoload is
-still loading it."
+still loading it.  Call the dashboard with `call-interactively':
+`agent-shell-dashboard' only displays itself when called
+interactively, and a plain call from this wrapper counts as a Lisp
+call, which renders the dashboard but never shows it."
   (interactive)
   (require 'agent-shell)
-  (agent-shell-dashboard))
+  (call-interactively #'agent-shell-dashboard))
 
 ;; `my-comma-leader-def' 是宏且定义于 init-evil.el; 运行期再展开, 避免
 ;; init-ai.el 单独字节编译时把宏调用编成普通函数调用 (同 init-ide.el).

@@ -7,7 +7,7 @@ PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
 
-.PHONY: test test-matrix test-elate clean githooks spellcheck compile install lint mutation lint-baseline
+.PHONY: test test-matrix test-elate test-elate-dashboard clean githooks spellcheck compile install lint mutation lint-baseline
 
 # Delete byte-compiled files etc.
 clean:
@@ -78,6 +78,13 @@ test-matrix: install
 # verifies the real elpa was not modified.
 test-elate: install
 	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" sh tests/elate/run.sh
+
+# Keybinding regression for the agent-shell dashboard: ", s d" in evil
+# normal/visual state and "C-c o d" in emacs state must jump to the
+# dashboard window, not merely render its buffer.  Same sandbox contract
+# as test-elate (copied config/elpa, real elpa verified unmodified).
+test-elate-dashboard: install
+	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/dashboard.eld" sh tests/elate/run.sh
 
 # Run static lint checks converted from CLAUDE.md rules
 # (tests/lint.el: parse, checkdoc baseline, dependency resolution,
