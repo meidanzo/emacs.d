@@ -8,6 +8,18 @@
 (add-to-list 'load-path
              (expand-file-name "../lisp" (file-name-directory load-file-name)))
 (require 'init-spelling)
+(require 'init-ai)
+
+;; Package variables used below; declared special so dynamic `let' works even
+;; when the packages are not loaded, or when init-ai was loaded from byte-code
+;; (a valueless `defvar' is dropped by the compiler).
+(defvar agent-recall-extra-transcript-dirs)
+(defvar agent-shell--state)
+(defvar agent-shell-prefer-viewport-interaction)
+(defvar agent-shell-session-strategy)
+(defvar agent-shell-gc-mode)
+(defvar agent-shell-gc-poll-interval)
+(defvar agent-shell-gc-store-file)
 
 (ert-deftest test-general ()
   (should t))
@@ -100,5 +112,466 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
       (my-treesit-remap-tsx-mode))
     (should (eq (cdr (assoc "\\.[jt]sx\\'" auto-mode-alist))
                 'tsx-ts-mode))))
+
+;;; agent-recall
+
+(ert-deftest my-agent-recall-index-lives-under-cache ()
+  "The transcript index must not be written inside `~/.emacs.d'."
+  (should (equal agent-recall-index-file
+                 (expand-file-name "~/.cache/emacs/agent-recall/index.el")))
+  (should-not (string-prefix-p (expand-file-name "~/.emacs.d/")
+                               (expand-file-name agent-recall-index-file))))
+
+(ert-deftest my-agent-recall-cache-dirs-map-transcript-projects ()
+  "Discover cache projects that contain a transcripts subdirectory."
+  (let ((root (make-temp-file "agent-shell-cache-" t)))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "aeon/transcripts" root) t)
+          (make-directory (expand-file-name "other" root) t)
+          (let ((dirs (my-agent-recall--cache-transcript-dirs root)))
+            (should (= 1 (length dirs)))
+            (should (equal (directory-file-name (plist-get (car dirs) :dir))
+                           (expand-file-name "aeon/transcripts" root)))
+            (should (equal (plist-get (car dirs) :project) "aeon"))))
+      (delete-directory root t))))
+
+(ert-deftest my-agent-recall-cache-dirs-nil-without-root ()
+  "Return nil when the agent-shell cache directory does not exist."
+  (let ((not-a-dir (make-temp-file "agent-shell-cache-missing-")))
+    (unwind-protect
+        (should-not (my-agent-recall--cache-transcript-dirs not-a-dir))
+      (delete-file not-a-dir))))
+
+(ert-deftest my-agent-recall-refresh-appends-and-dedups ()
+  "Keep configured extra dirs while adding cache dirs without duplicates."
+  (let ((agent-recall-extra-transcript-dirs
+         '((:dir "/cache/aeon/transcripts" :project "aeon")
+           (:dir "/custom/notes" :project "notes"))))
+    (cl-letf (((symbol-function 'my-agent-recall--cache-transcript-dirs)
+               (lambda ()
+                 '((:dir "/cache/aeon/transcripts" :project "aeon")
+                   (:dir "/cache/new/transcripts" :project "new")))))
+      (my-agent-recall-refresh-transcript-dirs)
+      (should (equal agent-recall-extra-transcript-dirs
+                     '((:dir "/cache/aeon/transcripts" :project "aeon")
+                       (:dir "/cache/new/transcripts" :project "new")
+                       (:dir "/custom/notes" :project "notes")))))))
+
+(ert-deftest my-agent-recall-consult-globs-quote-patterns ()
+  "Render file patterns as double-quoted ripgrep --glob arguments."
+  (cl-letf (((symbol-function 'agent-recall--file-patterns)
+             (lambda () '("*.md" "*.org"))))
+    (should (equal (my-agent-recall--consult-globs)
+                   "--glob \"*.md\" --glob \"*.org\""))))
+
+;;; agent-shell helpers
+
+(ert-deftest my-agent-shell-shorten-description-collapses-lines ()
+  "Collapse newlines and trim surrounding whitespace."
+  (let ((my-agent-shell-command-desc-width 60))
+    (should (equal (my-agent-shell-shorten-description "  first\nsecond\r\n ")
+                   "first second"))))
+
+(ert-deftest my-agent-shell-shorten-description-truncates ()
+  "Truncate an overlong description to the configured width with an ellipsis."
+  (let ((my-agent-shell-command-desc-width 10))
+    (let ((result (my-agent-shell-shorten-description "abcdefghijklmnop")))
+      (should (= 10 (string-width result)))
+      (should (string-suffix-p "…" result)))))
+
+(ert-deftest my-agent-shell-truncate-annotation-shortens ()
+  "Wrap an existing annotation function with a shortened, padded description."
+  (let* ((my-agent-shell-command-desc-width 12)
+         (result (my-agent-shell-truncate-command-annotation
+                  (lambda (&rest _)
+                    (list "cmd" 0 1 :annotation-function
+                          (lambda (_name) "a long description")))))
+         (annotation (plist-get (nthcdr 3 result) :annotation-function)))
+    (should annotation)
+    (should (equal (funcall annotation "cmd")
+                   (concat "  " (my-agent-shell-shorten-description
+                                  "a long description"))))))
+
+(ert-deftest my-agent-shell-truncate-annotation-passes-through ()
+  "Leave candidates without an annotation alone."
+  (should (equal '("cmd" 0 1)
+                 (my-agent-shell-truncate-command-annotation
+                  (lambda (&rest _) '("cmd" 0 1)))))
+  (let* ((result (my-agent-shell-truncate-command-annotation
+                  (lambda (&rest _)
+                    '("cmd" 0 1 :annotation-function
+                      (lambda (_name) nil)))))
+         (annotation (plist-get (nthcdr 3 result) :annotation-function)))
+    (should-not (funcall annotation "cmd"))))
+
+(ert-deftest my-agent-shell-shell-buffer-p-detects-live-shell ()
+  "Return non-nil only for live buffers in `agent-shell-mode'."
+  (with-temp-buffer
+    (setq major-mode 'agent-shell-mode)
+    (should (my/agent-shell-shell-buffer-p (current-buffer))))
+  (with-temp-buffer
+    (fundamental-mode)
+    (should-not (my/agent-shell-shell-buffer-p (current-buffer))))
+  (let ((buffer (generate-new-buffer " *agent-shell-dead*")))
+    (kill-buffer buffer)
+    (should-not (my/agent-shell-shell-buffer-p buffer))))
+
+(ert-deftest my-agent-shell-manager-pending-face-highlights ()
+  "Highlight a numeric pending count but leave the dash placeholder alone."
+  (should (string= (my/agent-shell-manager-pending-face "-") "-"))
+  (let ((face (my/agent-shell-manager-pending-face "3")))
+    (should (string= (substring-no-properties face) "3"))
+    (should (eq (get-text-property 0 'face face)
+                'my/agent-shell-pending-face))))
+
+(ert-deftest my-agent-shell-manager-waiting-face-highlights ()
+  "Highlight the Waiting status and leave other statuses unchanged."
+  (should (string= (my/agent-shell-manager-waiting-face "Idle") "Idle"))
+  (let ((face (my/agent-shell-manager-waiting-face "Waiting")))
+    (should (string= (substring-no-properties face) "Waiting"))
+    (should (eq (get-text-property 0 'face face)
+                'my/agent-shell-pending-face))))
+
+(ert-deftest my-agent-shell-attention-props-without-face-keeps-extras ()
+  "Strip face properties while preserving help, mouse, and keymap props."
+  (let* ((string (propertize "x" 'face 'error
+                             'font-lock-face 'bold
+                             'help-echo "tip"
+                             'mouse-face 'highlight))
+         (props (my/agent-shell-attention--props-without-face string)))
+    (should (equal (plist-get props 'help-echo) "tip"))
+    (should (eq (plist-get props 'mouse-face) 'highlight))
+    (should-not (plist-get props 'face))
+    (should-not (plist-get props 'font-lock-face)))
+  (should-not (my/agent-shell-attention--props-without-face "")))
+
+;;; agent-shell viewport navigation
+
+(ert-deftest my-agent-shell-goto-viewport-reuses-existing-without-compose ()
+  "Display an existing viewport as-is instead of routing through compose."
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*"))
+        displayed composed)
+    (unwind-protect
+        (progn
+          (with-current-buffer shell
+            (setq-local agent-shell-session-strategy 'new)
+            (setq-local agent-shell--state '(:session (:id "sess"))))
+          (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest _args) viewport))
+                    ((symbol-function 'agent-shell--display-buffer)
+                     (lambda (buffer) (setq displayed buffer)))
+                    ((symbol-function 'agent-shell--display-viewport-when-ready)
+                     (lambda (&rest _args) (setq composed 'when-ready)))
+                    ((symbol-function 'agent-shell-viewport--show-buffer)
+                     (lambda (&rest _args) (setq composed 'show-buffer)))
+                    ((symbol-function 'agent-shell-subscribe-to)
+                     (lambda (&rest _args) (setq composed 'subscribe))))
+            (my/agent-shell-goto-viewport shell)
+            (should (eq displayed viewport))
+            (should-not composed)))
+      (kill-buffer shell)
+      (kill-buffer viewport))))
+
+(ert-deftest my-agent-shell-goto-viewport-creates-and-views-last ()
+  "Create a missing viewport and render history, not a compose buffer."
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*"))
+        displayed rendered composed)
+    (unwind-protect
+        (progn
+          (with-current-buffer shell
+            (setq-local agent-shell-session-strategy 'new)
+            (setq-local agent-shell--state '(:session (:id "sess"))))
+          (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest args)
+                       (if (plist-get args :existing-only) nil viewport)))
+                    ((symbol-function 'shell-maker-history-position)
+                     (lambda () '((:current . 1) (:total . 1))))
+                    ((symbol-function 'agent-shell--display-buffer)
+                     (lambda (buffer) (setq displayed buffer)))
+                    ((symbol-function 'agent-shell-viewport-view-last)
+                     (lambda () (setq rendered t)))
+                    ((symbol-function 'agent-shell--display-viewport-when-ready)
+                     (lambda (&rest _args) (setq composed 'when-ready)))
+                    ((symbol-function 'agent-shell-viewport--show-buffer)
+                     (lambda (&rest _args) (setq composed 'show-buffer))))
+            (my/agent-shell-goto-viewport shell)
+            (should (eq displayed viewport))
+            (should rendered)
+            (should-not composed)))
+      (kill-buffer shell)
+      (kill-buffer viewport))))
+
+(ert-deftest my-agent-shell-goto-viewport-skips-empty-history ()
+  "Display a new viewport without rendering when there is no history."
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*"))
+        displayed rendered)
+    (unwind-protect
+        (progn
+          (with-current-buffer shell
+            (setq-local agent-shell-session-strategy 'new)
+            (setq-local agent-shell--state '(:session (:id "sess"))))
+          (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest args)
+                       (if (plist-get args :existing-only) nil viewport)))
+                    ((symbol-function 'shell-maker-history-position)
+                     (lambda () nil))
+                    ((symbol-function 'agent-shell--display-buffer)
+                     (lambda (buffer) (setq displayed buffer)))
+                    ((symbol-function 'agent-shell-viewport-view-last)
+                     (lambda () (setq rendered t))))
+            (my/agent-shell-goto-viewport shell)
+            (should (eq displayed viewport))
+            (should-not rendered)))
+      (kill-buffer shell)
+      (kill-buffer viewport))))
+
+(ert-deftest my-agent-shell-goto-viewport-defers-until-ready ()
+  "Wait for `session-selected' before creating a viewport for a new shell."
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        subscribed displayed)
+    (unwind-protect
+        (progn
+          (with-current-buffer shell
+            (setq-local agent-shell-session-strategy 'prompt)
+            (setq-local agent-shell--state '(:session nil)))
+          (cl-letf (((symbol-function 'agent-shell-subscribe-to)
+                     (lambda (&rest args) (setq subscribed args)))
+                    ((symbol-function 'agent-shell--preserving-display-override)
+                     (lambda (function) function))
+                    ((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest _args) nil))
+                    ((symbol-function 'agent-shell--display-buffer)
+                     (lambda (_buffer) (setq displayed t))))
+            (my/agent-shell-goto-viewport shell)
+            (should subscribed)
+            (should-not displayed)
+            (should (eq (plist-get subscribed :event) 'session-selected))))
+      (kill-buffer shell))))
+
+;;; agent-shell dashboard parsers
+
+(defun my-test-with-transcript-file (content fn)
+  "Write CONTENT to a temporary file, call FN with it, then delete it."
+  (let ((file (make-temp-file "emacs-d-test-" nil ".md")))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert content))
+          (funcall fn file))
+      (delete-file file))))
+
+(defconst my-test-frontmatter
+  (concat "**Session:** abc\n\n"
+          "---\n"
+          "session_id: \"sess-123\"\n"
+          "working_directory: \"/tmp/proj\"\n"
+          "agent: \"Claude\"\n"
+          "started: 2026-12-04T06:28:07+08:00\n"
+          "---\n\nBody\n")
+  "Transcript frontmatter fixture with a session line above it.")
+
+(ert-deftest my-agent-shell-dashboard-parse-time-iso8601 ()
+  "Parse an ISO 8601 timestamp into float time."
+  (let ((timestamp "2026-12-04T06:28:07+08:00"))
+    (should (= (float-time (encode-time (iso8601-parse timestamp)))
+               (my/agent-shell-dashboard--parse-time timestamp)))))
+
+(ert-deftest my-agent-shell-dashboard-parse-time-fallback ()
+  "Fall back to `date-to-time' for non-ISO timestamps."
+  (let ((timestamp "2026-12-04 06:28:07"))
+    (should (= (float-time (date-to-time timestamp))
+               (my/agent-shell-dashboard--parse-time timestamp)))))
+
+(ert-deftest my-agent-shell-dashboard-parse-time-empty ()
+  "Return nil for nil and empty timestamps."
+  (should-not (my/agent-shell-dashboard--parse-time nil))
+  (should-not (my/agent-shell-dashboard--parse-time "")))
+
+(ert-deftest my-agent-shell-dashboard-frontmatter-parses-yaml ()
+  "Parse YAML frontmatter even when a session line precedes it."
+  (my-test-with-transcript-file
+   my-test-frontmatter
+   (lambda (file)
+     (let ((fm (my/agent-shell-dashboard--frontmatter file)))
+       (should (equal (cdr (assoc "session_id" fm)) "sess-123"))
+       (should (equal (cdr (assoc "working_directory" fm)) "/tmp/proj"))
+       (should (equal (cdr (assoc "agent" fm)) "Claude"))
+       (should (equal (cdr (assoc "started" fm))
+                      "2026-12-04T06:28:07+08:00"))))))
+
+(ert-deftest my-agent-shell-dashboard-frontmatter-missing ()
+  "Return nil for a file without YAML frontmatter."
+  (my-test-with-transcript-file
+   "plain markdown\n"
+   (lambda (file)
+     (should-not (my/agent-shell-dashboard--frontmatter file)))))
+
+(ert-deftest my-agent-shell-dashboard-parse-md-transcript ()
+  "Parse a markdown transcript into a dashboard session plist."
+  (my-test-with-transcript-file
+   my-test-frontmatter
+   (lambda (file)
+     (let ((session (my/agent-shell-dashboard--parse-md-transcript file)))
+       (should (equal (plist-get session :id) "sess-123"))
+       (should (equal (plist-get session :cwd) "/tmp/proj"))
+       (should (equal (plist-get session :agent) "Claude"))
+       (should (numberp (plist-get session :opened)))
+       (should (equal (plist-get session :file) file))))))
+
+(ert-deftest my-agent-shell-dashboard-parse-md-transcript-needs-id ()
+  "Return nil when the frontmatter has no session id."
+  (my-test-with-transcript-file
+   "---\nworking_directory: /tmp/proj\n---\n"
+   (lambda (file)
+     (should-not (my/agent-shell-dashboard--parse-md-transcript file)))))
+
+(ert-deftest my-agent-shell-dashboard-org-property-and-keyword ()
+  "Read org PROPERTY and keyword values from the current buffer."
+  (with-temp-buffer
+    (insert "#+PROPERTY: Session_ID sess-123\n"
+            "#+PROPERTY: Working_Directory /tmp/proj\n"
+            "#+DATE: 2026-12-04T06:28:07+08:00\n")
+    (should (equal (my/agent-shell-dashboard--org-property "Session_ID")
+                   "sess-123"))
+    (should (equal (my/agent-shell-dashboard--org-property
+                    "Working_Directory")
+                   "/tmp/proj"))
+    (should (equal (my/agent-shell-dashboard--org-keyword "DATE")
+                   "2026-12-04T06:28:07+08:00"))
+    (should-not (my/agent-shell-dashboard--org-property "Missing"))))
+
+(ert-deftest my-agent-shell-dashboard-parse-org-transcript ()
+  "Parse an org transcript with agent-shell properties."
+  (my-test-with-transcript-file
+   (concat "#+PROPERTY: Session_ID sess-123\n"
+           "#+PROPERTY: Working_Directory /tmp/proj\n"
+           "#+PROPERTY: Agent Claude\n"
+           "#+DATE: 2026-12-04T06:28:07+08:00\n")
+   (lambda (file)
+     (let ((session (my/agent-shell-dashboard--parse-org-transcript file)))
+       (should (equal (plist-get session :id) "sess-123"))
+       (should (equal (plist-get session :cwd) "/tmp/proj"))
+       (should (equal (plist-get session :agent) "Claude"))
+       (should (numberp (plist-get session :opened)))
+       (should (equal (plist-get session :file) file))))))
+
+(ert-deftest my-agent-shell-dashboard-parse-org-transcript-without-properties ()
+  "Return nil for an org transcript without agent-shell properties."
+  (my-test-with-transcript-file
+   "#+TITLE: notes\n\nbody\n"
+   (lambda (file)
+     (should-not (my/agent-shell-dashboard--parse-org-transcript file)))))
+
+(ert-deftest my-agent-shell-dashboard-transcript-files ()
+  "Return only regular md/org files, newest first."
+  (let ((dir (make-temp-file "emacs-d-transcripts-" t)))
+    (unwind-protect
+        (let ((old (expand-file-name "old.md" dir))
+              (new (expand-file-name "new.org" dir))
+              (txt (expand-file-name "skip.txt" dir))
+              (sub (expand-file-name "sub.md" dir)))
+          (with-temp-file old (insert "old"))
+          (with-temp-file new (insert "new"))
+          (with-temp-file txt (insert "skip"))
+          (make-directory sub)
+          (set-file-times old (seconds-to-time 1000))
+          (set-file-times new (seconds-to-time 2000))
+          (let ((files (my/agent-shell-dashboard--transcript-files
+                        (list dir))))
+            (should (equal (mapcar #'car files) (list new old)))))
+      (delete-directory dir t))))
+
+(ert-deftest my-agent-shell-org-transcript-add-session-id-inserts ()
+  "Insert Session_ID after Working_Directory and stay idempotent."
+  (let ((agent-shell--state '(:session (:id "sess-1")))
+        (header "#+PROPERTY: Working_Directory /tmp/proj\n#+TITLE: x\n"))
+    (let ((once (my/agent-shell-org-transcript-add-session-id header)))
+      (should (equal once
+                     (concat "#+PROPERTY: Working_Directory /tmp/proj\n"
+                             "#+PROPERTY: Session_ID sess-1\n"
+                             "#+TITLE: x\n")))
+      (should (equal (my/agent-shell-org-transcript-add-session-id once)
+                     once)))))
+
+(ert-deftest my-agent-shell-org-transcript-add-session-id-without-id ()
+  "Leave the header unchanged when the session has no id."
+  (let ((agent-shell--state '(:session nil))
+        (header "#+PROPERTY: Working_Directory /tmp/proj\n"))
+    (should (equal (my/agent-shell-org-transcript-add-session-id header)
+                   header))))
+
+;;; gptel and agent-shell integration helpers
+
+(ert-deftest my-gptel-add-project-context-uses-git-root ()
+  "Add the dominating Git root and do nothing outside a Git project."
+  (let* ((root (file-name-as-directory (make-temp-file "my-gptel-" t)))
+         (default-directory root)
+         (added nil))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name ".git" root))
+          (cl-letf (((symbol-function 'my-ensure) (lambda (_feature) t))
+                    ((symbol-function 'gptel-add-file)
+                     (lambda (file) (setq added file)))
+                    ((symbol-function 'message) (lambda (&rest _args) nil)))
+            (my-gptel-add-project-context)
+            (should (equal (directory-file-name added)
+                           (directory-file-name root)))
+            (setq added nil)
+            (delete-directory (expand-file-name ".git" root))
+            (cl-letf (((symbol-function 'locate-dominating-file)
+                       (lambda (&rest _args) nil)))
+              (my-gptel-add-project-context))
+            (should-not added)))
+      (delete-directory root t))))
+
+(ert-deftest my-agent-shell-links-bookmark-record-branches ()
+  "Prefer a session bookmark in a viewport, otherwise use the default record."
+  (let ((agent-shell-prefer-viewport-interaction t)
+        (used nil))
+    (cl-letf (((symbol-function 'agent-shell-links--current-session)
+               (lambda () "session"))
+              ((symbol-function 'agent-shell-links-bookmark-make-record)
+               (lambda () (setq used 'session)))
+              ((symbol-function 'bookmark-make-record-default)
+               (lambda (&rest _args) (setq used 'default))))
+      (my/agent-shell-links-viewport-bookmark-make-record)
+      (should (eq used 'session))
+      (setq used nil)
+      (setq agent-shell-prefer-viewport-interaction nil)
+      (my/agent-shell-links-viewport-bookmark-make-record)
+      (should (eq used 'default))
+      (setq used nil)
+      (setq agent-shell-prefer-viewport-interaction t)
+      (cl-letf (((symbol-function 'agent-shell-links--current-session)
+                 (lambda () nil)))
+        (my/agent-shell-links-viewport-bookmark-make-record)
+        (should (eq used 'default))))))
+
+(ert-deftest my-agent-shell-gc-enable-restarts-on-settings-change ()
+  "Enable once, stay put when settings match, and restart after a change."
+  (let ((agent-shell-gc-mode nil)
+        (agent-shell-gc-poll-interval 60)
+        (agent-shell-gc-store-file "state.eld")
+        (my-agent-shell-gc-settings nil)
+        (timer-list nil)
+        (calls nil))
+    (cl-letf (((symbol-function 'agent-shell-gc-mode)
+               (lambda (arg)
+                 (push arg calls)
+                 (setq agent-shell-gc-mode (> arg 0))))
+              ((symbol-function 'cancel-timer) #'ignore))
+      (my/agent-shell-gc-enable)
+      (should (equal (nreverse calls) '(1)))
+      (setq calls nil)
+      (my/agent-shell-gc-enable)
+      (should-not calls)
+      (setq calls nil)
+      (setq agent-shell-gc-poll-interval 120)
+      (my/agent-shell-gc-enable)
+      (should (equal (nreverse calls) '(-1 1))))))
 
 (ert-run-tests-batch-and-exit)

@@ -274,15 +274,53 @@
 ;; 的 Switch to shell 按钮、`agent-shell--insert-to-shell-buffer' 等).
 ;; 注意: 依赖的 viewport 入口是包内 double-hyphen API, 上游改名时需跟进.
 
+(declare-function agent-shell--display-buffer "agent-shell")
+(declare-function agent-shell-subscribe-to "agent-shell")
+(declare-function agent-shell--preserving-display-override "agent-shell")
+(declare-function agent-shell-viewport--buffer "agent-shell-viewport")
+(declare-function agent-shell-viewport-view-last "agent-shell-viewport")
+(declare-function shell-maker-history-position "shell-maker")
+
 (defun my/agent-shell-shell-buffer-p (buffer)
   "Return non-nil when BUFFER is a live `agent-shell-mode' shell buffer."
   (and (buffer-live-p buffer)
        (eq (buffer-local-value 'major-mode buffer) 'agent-shell-mode)))
 
+;; `agent-shell-viewport--show-buffer' 是 compose 入口: 它会把调用者
+;; 当前 buffer 的 `agent-shell--context' 填进 viewport. 在 manager/
+;; dashboard 里, 那正是当前会话行, 会清空视图或追加进草稿; 导航必须
+;; 复用/创建 viewport 后直接显示, 不要经过这个入口.
+(defun my/agent-shell--show-viewport (shell-buffer)
+  "Show SHELL-BUFFER's viewport without composing into it.
+Reuse an existing viewport as-is.  When none exists, create one and
+render the last interaction if the shell has history."
+  (let ((viewport (agent-shell-viewport--buffer :shell-buffer shell-buffer
+                                                :existing-only t)))
+    (unless viewport
+      (setq viewport (agent-shell-viewport--buffer :shell-buffer shell-buffer))
+      (when (with-current-buffer shell-buffer
+              (shell-maker-history-position))
+        (with-current-buffer viewport
+          (agent-shell-viewport-view-last))))
+    (agent-shell--display-buffer viewport)))
+
 (defun my/agent-shell-goto-viewport (shell-buffer)
   "Display SHELL-BUFFER's viewport, creating it if needed.
-Defer until the session is ready when the shell still has to pick one."
-  (agent-shell--display-viewport-when-ready :shell-buffer shell-buffer))
+Defer until the session is ready when the shell still has to pick one.
+Unlike `agent-shell--display-viewport-when-ready', this navigation entry
+never goes through the compose entry, so a manager/dashboard line is not
+injected into the viewport and an existing draft is left intact."
+  (let ((show (lambda (&rest _event)
+                (my/agent-shell--show-viewport shell-buffer))))
+    (if (and (eq (buffer-local-value 'agent-shell-session-strategy shell-buffer)
+                 'prompt)
+             (not (map-nested-elt (buffer-local-value 'agent-shell--state shell-buffer)
+                                  '(:session :id))))
+        (agent-shell-subscribe-to
+         :shell-buffer shell-buffer
+         :event 'session-selected
+         :on-event (agent-shell--preserving-display-override show))
+      (funcall show))))
 
 (defun my/agent-shell-attention-viewport-action (buffer _alist)
   "Display BUFFER's viewport and return its window, or nil to fall through.
@@ -746,6 +784,132 @@ does not record the activity.  Answering still makes core emit
   (advice-add 'agent-shell-manager--get-combined-status :filter-return
               #'my/agent-shell-manager-waiting-face))
 
+;;; ---------- 4. agent-shell-dashboard：纯解析函数 ----------
+;; 下列函数不依赖 dashboard 包加载, 放在顶层: dashboard 登录页之外也能用,
+;; batch 测试入口也可直接用 ERT 覆盖.
+(eval-and-compile (require 'iso8601))
+(eval-and-compile (require 'map))
+
+(defun my/agent-shell-dashboard--parse-time (s)
+  "Parse transcript timestamp S to `float-time', or nil."
+  (when (and s (not (string-empty-p s)))
+    (or (ignore-errors
+          (float-time (encode-time (iso8601-parse s))))
+        (ignore-errors (float-time (date-to-time s))))))
+
+(defun my/agent-shell-dashboard--frontmatter (file)
+  "Return FILE's YAML frontmatter as an alist of (KEY . VALUE).
+The frontmatter need not start at the beginning of the file:
+agent-recall's tracking hook inserts a `**Session:**' line above it."
+  (with-temp-buffer
+    (insert-file-contents file nil 0 8192)
+    (goto-char (point-min))
+    (when (re-search-forward "^---[ \t]*$" nil t)
+      (forward-line 1)
+      (when (looking-at "^[A-Za-z0-9_]+:")
+        (let (fields)
+          (while (and (not (eobp))
+                      (not (looking-at "^---[ \t]*$")))
+            (when (looking-at "^\\([A-Za-z0-9_]+\\):[ \t]*\\(.*\\)$")
+              (let ((key (match-string 1))
+                    (value (string-trim (match-string 2))))
+                ;; YAML 字符串是 JSON 双引号形式, 时间戳是裸值.
+                (when (and (>= (length value) 2)
+                           (string-prefix-p "\"" value)
+                           (string-suffix-p "\"" value))
+                  (setq value (condition-case nil
+                                  (json-parse-string value)
+                                (error (substring value 1 -1)))))
+                (push (cons key value) fields)))
+            (forward-line 1))
+          fields)))))
+
+(defun my/agent-shell-dashboard--parse-md-transcript (file)
+  "Parse markdown transcript FILE into a dashboard session plist."
+  (let* ((fm (my/agent-shell-dashboard--frontmatter file))
+         (id (cdr (assoc "session_id" fm))))
+    (when (and id (not (string-empty-p id)))
+      (list :id id
+            :cwd (or (cdr (assoc "working_directory" fm))
+                     default-directory)
+            :agent (or (cdr (assoc "agent" fm)) "Agent")
+            :opened (my/agent-shell-dashboard--parse-time
+                     (cdr (assoc "started" fm)))
+            :file file))))
+
+(defun my/agent-shell-dashboard--org-property (name)
+  "Return the value of `#+PROPERTY: NAME value' in the current buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (when (re-search-forward
+           (format "^#\\+PROPERTY:[ \t]+%s[ \t]+\\(.+\\)$"
+                   (regexp-quote name))
+           nil t)
+      (string-trim (match-string 1)))))
+
+(defun my/agent-shell-dashboard--org-keyword (name)
+  "Return the value of `#+NAME: value' in the current buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (when (re-search-forward
+           (format "^#\\+%s:[ \t]+\\(.+\\)$" (regexp-quote name))
+           nil t)
+      (string-trim (match-string 1)))))
+
+(defun my/agent-shell-dashboard--parse-org-transcript (file)
+  "Parse org transcript FILE into a dashboard session plist.
+Newer files carry the agent-shell session id in a `Session_ID' property
+\(see `my/agent-shell-org-transcript-add-session-id'); older ones have
+none, so `:id' is nil and the dashboard falls back to opening FILE."
+  (with-temp-buffer
+    (insert-file-contents file nil 0 8192)
+    (let ((id (my/agent-shell-dashboard--org-property "Session_ID"))
+          (cwd (my/agent-shell-dashboard--org-property
+                "Working_Directory"))
+          (agent (my/agent-shell-dashboard--org-property "Agent"))
+          (date (my/agent-shell-dashboard--org-keyword "DATE")))
+      (when (or id cwd agent)
+        (list :id (and id (not (string-empty-p id)) id)
+              :cwd (or cwd default-directory)
+              :agent (or agent "Agent")
+              :opened (my/agent-shell-dashboard--parse-time date)
+              :file file)))))
+
+(defun my/agent-shell-dashboard--transcript-files (dirs)
+  "Return (FILE . MTIME) pairs for .md/.org files in DIRS, newest first."
+  (let (files)
+    (dolist (dir dirs)
+      (dolist (file (ignore-errors
+                      (directory-files dir t "\\.\\(?:md\\|org\\)\\'")))
+        (when (file-regular-p file)
+          ;; 文件可能在扫描与 stat 之间被 gc/外部进程删除; attrs 为 nil 时跳过,
+          ;; 否则抛错会被上层 ignore-errors 吞掉, 整个 Recent 段静默消失.
+          (when-let* ((attrs (file-attributes file)))
+            (push (cons file
+                        (float-time
+                         (file-attribute-modification-time attrs)))
+                  files)))))
+    (sort files (lambda (a b) (> (cdr a) (cdr b))))))
+
+;; org-transcript 只写 org-id (#+PROPERTY 里没有会话 ID), dashboard
+;; 无法据此恢复. 在生成头部时补上 agent-shell 的 session id; 只影响之后
+;; 新建的转录. 同时用 Session_ID 是否存在做幂等保护.
+(defun my/agent-shell-org-transcript-add-session-id (header)
+  "Return org transcript HEADER with a resumable `Session_ID' property."
+  (let ((id (ignore-errors
+              (map-nested-elt (and (boundp 'agent-shell--state)
+                                   agent-shell--state)
+                              '(:session :id)))))
+    (if (and id
+             (not (string-empty-p id))
+             (not (string-match-p "^#\\+PROPERTY:[ \t]+Session_ID"
+                                  header)))
+        (replace-regexp-in-string
+         "^\\(#\\+PROPERTY:[ \t]+Working_Directory[^\n]*\\)$"
+         (concat "\\1\n#+PROPERTY: Session_ID " id)
+         header t)
+      header)))
+
 ;;; ---------- 4. agent-shell-dashboard：落地页 ----------
 (use-package agent-shell-dashboard
   :vc (:url "https://github.com/wandersoncferreira/agent-shell-dashboard" :rev :newest)
@@ -775,97 +939,6 @@ does not record the activity.  Answering still makes core emit
   ;; 新写的 .org 通过 advice 补 `#+PROPERTY: Session_ID' 后即可恢复;
   ;; advice 生效前的旧 .org 没有会话 ID, RET 改为直接打开转录文件.
 
-  ;; ISO 8601 (`started: 2026-12-04T06:28:07+08:00') 解析. 注意
-  ;; `iso8601-parse' 返回 decoded-time, 必须先 `encode-time' 再 `float-time',
-  ;; 否则会得到 1970 年附近的垃圾时间.
-  (require 'iso8601)
-  (require 'map)
-
-  (defun my/agent-shell-dashboard--parse-time (s)
-    "Parse transcript timestamp S to `float-time', or nil."
-    (when (and s (not (string-empty-p s)))
-      (or (ignore-errors
-            (float-time (encode-time (iso8601-parse s))))
-          (ignore-errors (float-time (date-to-time s))))))
-
-  (defun my/agent-shell-dashboard--frontmatter (file)
-    "Return FILE's YAML frontmatter as an alist of (KEY . VALUE).
-The frontmatter need not start at the beginning of the file:
-agent-recall's tracking hook inserts a `**Session:**' line above it."
-    (with-temp-buffer
-      (insert-file-contents file nil 0 8192)
-      (goto-char (point-min))
-      (when (re-search-forward "^---[ \t]*$" nil t)
-        (forward-line 1)
-        (when (looking-at "^[A-Za-z0-9_]+:")
-          (let (fields)
-            (while (and (not (eobp))
-                        (not (looking-at "^---[ \t]*$")))
-              (when (looking-at "^\\([A-Za-z0-9_]+\\):[ \t]*\\(.*\\)$")
-                (let ((key (match-string 1))
-                      (value (string-trim (match-string 2))))
-                  ;; YAML 字符串是 JSON 双引号形式, 时间戳是裸值.
-                  (when (and (>= (length value) 2)
-                             (string-prefix-p "\"" value)
-                             (string-suffix-p "\"" value))
-                    (setq value (condition-case nil
-                                    (json-parse-string value)
-                                  (error (substring value 1 -1)))))
-                  (push (cons key value) fields)))
-              (forward-line 1))
-            fields)))))
-
-  (defun my/agent-shell-dashboard--parse-md-transcript (file)
-    "Parse markdown transcript FILE into a dashboard session plist."
-    (let* ((fm (my/agent-shell-dashboard--frontmatter file))
-           (id (cdr (assoc "session_id" fm))))
-      (when (and id (not (string-empty-p id)))
-        (list :id id
-              :cwd (or (cdr (assoc "working_directory" fm))
-                       default-directory)
-              :agent (or (cdr (assoc "agent" fm)) "Agent")
-              :opened (my/agent-shell-dashboard--parse-time
-                       (cdr (assoc "started" fm)))
-              :file file))))
-
-  (defun my/agent-shell-dashboard--org-property (name)
-    "Return the value of `#+PROPERTY: NAME value' in the current buffer."
-    (save-excursion
-      (goto-char (point-min))
-      (when (re-search-forward
-             (format "^#\\+PROPERTY:[ \t]+%s[ \t]+\\(.+\\)$"
-                     (regexp-quote name))
-             nil t)
-        (string-trim (match-string 1)))))
-
-  (defun my/agent-shell-dashboard--org-keyword (name)
-    "Return the value of `#+NAME: value' in the current buffer."
-    (save-excursion
-      (goto-char (point-min))
-      (when (re-search-forward
-             (format "^#\\+%s:[ \t]+\\(.+\\)$" (regexp-quote name))
-             nil t)
-        (string-trim (match-string 1)))))
-
-  (defun my/agent-shell-dashboard--parse-org-transcript (file)
-    "Parse org transcript FILE into a dashboard session plist.
-Newer files carry the agent-shell session id in a `Session_ID' property
-\(see `my/agent-shell-org-transcript-add-session-id'); older ones have
-none, so `:id' is nil and the dashboard falls back to opening FILE."
-    (with-temp-buffer
-      (insert-file-contents file nil 0 8192)
-      (let ((id (my/agent-shell-dashboard--org-property "Session_ID"))
-            (cwd (my/agent-shell-dashboard--org-property
-                  "Working_Directory"))
-            (agent (my/agent-shell-dashboard--org-property "Agent"))
-            (date (my/agent-shell-dashboard--org-keyword "DATE")))
-        (when (or id cwd agent)
-          (list :id (and id (not (string-empty-p id)) id)
-                :cwd (or cwd default-directory)
-                :agent (or agent "Agent")
-                :opened (my/agent-shell-dashboard--parse-time date)
-                :file file)))))
-
   (defun my/agent-shell-dashboard--transcript-dirs ()
     "Return transcript directories to scan.
 Covers the customized `agent-shell-dot-subdir-function' location
@@ -887,22 +960,6 @@ The cache-root regexp deliberately admits dot-directories such as
                      (ignore-errors
                        (agent-shell-dashboard--transcript-dirs)))))
       (delete-dups (append cache-dirs legacy))))
-
-  (defun my/agent-shell-dashboard--transcript-files (dirs)
-    "Return (FILE . MTIME) pairs for .md/.org files in DIRS, newest first."
-    (let (files)
-      (dolist (dir dirs)
-        (dolist (file (ignore-errors
-                        (directory-files dir t "\\.\\(?:md\\|org\\)\\'")))
-          (when (file-regular-p file)
-            ;; 文件可能在扫描与 stat 之间被 gc/外部进程删除; attrs 为 nil 时跳过,
-            ;; 否则抛错会被上层 ignore-errors 吞掉, 整个 Recent 段静默消失.
-            (when-let* ((attrs (file-attributes file)))
-              (push (cons file
-                          (float-time
-                           (file-attribute-modification-time attrs)))
-                    files)))))
-      (sort files (lambda (a b) (> (cdr a) (cdr b))))))
 
   (defun my/agent-shell-dashboard--recent-sessions ()
     "Return recent sessions from cache and legacy transcript dirs.
@@ -956,25 +1013,6 @@ open as a plain file."
           agent-shell-dashboard-resume-recent-function
           #'my/agent-shell-dashboard--resume-recent)
 
-  ;; org-transcript 只写 org-id (#+PROPERTY 里没有会话 ID), dashboard
-  ;; 无法据此恢复. 在生成头部时补上 agent-shell 的 session id; 只影响之后
-  ;; 新建的转录. 同时用 Session_ID 是否存在做幂等保护.
-  (defun my/agent-shell-org-transcript-add-session-id (header)
-    "Return org transcript HEADER with a resumable `Session_ID' property."
-    (let ((id (ignore-errors
-                (map-nested-elt (and (boundp 'agent-shell--state)
-                                     agent-shell--state)
-                                '(:session :id)))))
-      (if (and id
-               (not (string-empty-p id))
-               (not (string-match-p "^#\\+PROPERTY:[ \t]+Session_ID"
-                                    header)))
-          (replace-regexp-in-string
-           "^\\(#\\+PROPERTY:[ \t]+Working_Directory[^\n]*\\)$"
-           (concat "\\1\n#+PROPERTY: Session_ID " id)
-           header t)
-        header)))
-
   (with-eval-after-load 'agent-shell-org-transcript
     (advice-add 'agent-shell--org-transcript-header :filter-return
                 #'my/agent-shell-org-transcript-add-session-id))
@@ -1018,9 +1056,6 @@ buffer over the shell buffer."
 
 (global-set-key (kbd "C-c P") #'my-permission-menu-anywhere)
 
-
-;; agent-shell-viewport 可能尚未加载, 先声明函数以免字节编译警告.
-(declare-function agent-shell-viewport--buffer "agent-shell-viewport")
 
 (defun my/agent-shell-gc-protect-viewport (shell)
   "Protect SHELL when its viewport is on screen or has an unsent draft.
@@ -1087,13 +1122,14 @@ interval it was created with.  So leave a running mode alone unless
 (defvar agent-recall-search-function)
 (defvar agent-recall-browse-sort)
 
-(defun my-agent-recall--cache-transcript-dirs ()
+(defun my-agent-recall--cache-transcript-dirs (&optional root)
   "Return agent-recall entries for agent-shell's cached transcripts.
 `agent-shell-dot-subdir-function' stores transcripts under
 ~/.cache/agent-shell/<project>/transcripts instead of the conventional
 <project>/.agent-shell/transcripts, so `agent-recall-search-paths'
-cannot discover them; index those directories directly."
-  (let ((root (expand-file-name "~/.cache/agent-shell")))
+cannot discover them; index those directories directly.  ROOT defaults
+to ~/.cache/agent-shell and exists for tests."
+  (let ((root (or root (expand-file-name "~/.cache/agent-shell"))))
     (when (file-directory-p root)
       (delq nil
             (mapcar
