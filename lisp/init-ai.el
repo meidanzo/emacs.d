@@ -277,6 +277,7 @@
 (declare-function agent-shell--display-buffer "agent-shell")
 (declare-function agent-shell-subscribe-to "agent-shell")
 (declare-function agent-shell--preserving-display-override "agent-shell")
+(declare-function agent-shell--shell-buffer "agent-shell")
 (declare-function agent-shell-viewport--buffer "agent-shell-viewport")
 (declare-function agent-shell-viewport-view-last "agent-shell-viewport")
 (declare-function shell-maker-history-position "shell-maker")
@@ -303,6 +304,53 @@ render the last interaction if the shell has history."
         (with-current-buffer viewport
           (agent-shell-viewport-view-last))))
     (agent-shell--display-buffer viewport)))
+
+;; `agent-shell-goto-last-interaction' 用 `comint-last-input-start' 定位最后
+;; 一轮, 但恢复会话的历史是由通知回放渲染的, 不经过 `comint-send-input';
+;; 该 marker 停在 buffer 起点, 于是刚恢复会话时 C-c C-p (peek last) 显示
+;; 的是第一轮对话. 改按最后一个真实 prompt (带 `comint-highlight-prompt'
+;; 面, 可避开用户输入里引用的 prompt 字面量) 定位; point 已在最后一轮的
+;; prompt 之后 (正常会话) 时不动它.
+(defun my/agent-shell--last-prompt-start (last)
+  "Return the start of the last real prompt before LAST.
+Only regexp matches carrying `comint-highlight-prompt' count, so
+prompt-like text inside a submitted prompt or a response is skipped."
+  (save-excursion
+    (goto-char last)
+    (let (start)
+      (while (and (not start)
+                  (re-search-backward comint-prompt-regexp nil t))
+        (when (memq 'comint-highlight-prompt
+                    (ensure-list
+                     (get-text-property (match-beginning 0) 'font-lock-face)))
+          (setq start (match-beginning 0))))
+      start)))
+
+(defun my/agent-shell-goto-last-interaction (orig &rest args)
+  "Advice for `agent-shell-goto-last-interaction'.
+ORIG and ARGS are the advised function and its arguments.
+Restored sessions replay their history without calling
+`comint-send-input', so `comint-last-input-start' can stay before
+the first interaction.  Locate the last interaction by its
+`<shell-maker-end-of-prompt>' delimiter and land on that
+interaction's prompt, leaving point alone when it already sits
+there or later."
+  (prog1 (apply orig args)
+    (when-let* ((shell-buffer (agent-shell--shell-buffer
+                               :no-create t :no-error t)))
+      (with-current-buffer shell-buffer
+        (let ((last nil))
+          (save-excursion
+            (goto-char (point-max))
+            ;; 响应里引用的同名字面量没有 `shell-maker--marker' 属性.
+            (while (and (not last)
+                        (search-backward "<shell-maker-end-of-prompt>" nil t))
+              (when (get-text-property (match-beginning 0) 'shell-maker--marker)
+                (setq last (match-beginning 0)))))
+          (when-let* ((prompt-start (and last
+                                         (my/agent-shell--last-prompt-start last))))
+            (when (< (point) prompt-start)
+              (goto-char prompt-start))))))))
 
 (defun my/agent-shell-goto-viewport (shell-buffer)
   "Display SHELL-BUFFER's viewport, creating it if needed.
@@ -381,6 +429,8 @@ leave the display to `my/agent-shell-goto-viewport'."
   (advice-add 'agent-shell-dashboard-open :around
               #'my/agent-shell-dashboard-open-viewport))
 (with-eval-after-load 'agent-shell
+  (advice-add 'agent-shell-goto-last-interaction :around
+              #'my/agent-shell-goto-last-interaction)
   (advice-add 'agent-shell-start :around #'my/agent-shell-start-viewport)
   (advice-add 'agent-shell-resume-session :around
               #'my/agent-shell-start-viewport))

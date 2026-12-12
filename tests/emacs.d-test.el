@@ -352,6 +352,130 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
             (should (eq (plist-get subscribed :event) 'session-selected))))
       (kill-buffer shell))))
 
+(defun my-test-agent-shell-restored-buffer (turns &optional trailer)
+  "Create a shell-like buffer holding TURNS, a list of (PROMPT . RESPONSE).
+Lay each turn out as shell-maker does for a live submission: the prompt
+line (propertized with `comint-highlight-prompt'), the end-of-prompt
+delimiter on its own line (with the `shell-maker--marker' property, as
+restored sessions render it), then the response.  Add TRAILER after the
+last turn, then a live prompt.  Return a plist with :buffer, :marker
+\(last delimiter) and :prompt-start (start of the last real prompt)."
+  (let ((buffer (generate-new-buffer " *test-shell*"))
+        marker prompt-start)
+    (with-current-buffer buffer
+      (setq-local comint-prompt-regexp "^Mock> ")
+      (insert "welcome\n")
+      (dolist (turn turns)
+        (setq prompt-start (point))
+        (insert (propertize "Mock> " 'font-lock-face 'comint-highlight-prompt))
+        (insert (car turn) "\n")
+        (setq marker (point))
+        (insert (propertize "<shell-maker-end-of-prompt>"
+                            'shell-maker--marker t)
+                "\n" (cdr turn) "\n\n"))
+      (when trailer
+        (insert trailer))
+      (insert (propertize "Mock> " 'font-lock-face 'comint-highlight-prompt)))
+    (list :buffer buffer :marker marker :prompt-start prompt-start)))
+
+(ert-deftest my-agent-shell-goto-last-interaction-recovers-stale-point ()
+  "Land on the last restored prompt when `comint-last-input-start' is stale.
+Restored sessions replay history without updating the marker, so the
+original function lands before the first interaction.  ORIG's return
+value must be preserved."
+  (let ((fixture (my-test-agent-shell-restored-buffer
+                  '(("q1" . "a1") ("q2" . "a2")))))
+    (unwind-protect
+        (with-current-buffer (plist-get fixture :buffer)
+          (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                     (lambda (&rest _args) (plist-get fixture :buffer))))
+            (should (eq (my/agent-shell-goto-last-interaction
+                         (lambda (&rest _args)
+                           (goto-char (point-min))
+                           'orig-result))
+                        'orig-result))
+            (should (= (point) (plist-get fixture :prompt-start)))))
+      (kill-buffer (plist-get fixture :buffer)))))
+
+(ert-deftest my-agent-shell-goto-last-interaction-single-restored-turn ()
+  "Find the only interaction even though history-position clamps to 1/1."
+  (let ((fixture (my-test-agent-shell-restored-buffer '(("q1" . "a1")))))
+    (unwind-protect
+        (with-current-buffer (plist-get fixture :buffer)
+          (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                     (lambda (&rest _args) (plist-get fixture :buffer))))
+            (my/agent-shell-goto-last-interaction
+             (lambda (&rest _args) (goto-char (point-min))))
+            (should (= (point) (plist-get fixture :prompt-start)))))
+      (kill-buffer (plist-get fixture :buffer)))))
+
+(ert-deftest my-agent-shell-goto-last-interaction-keeps-live-point ()
+  "Leave point alone when it already sits in the last interaction.
+ORIG lands on `comint-last-input-start', just after the last prompt and
+before the delimiter line; the advice must not pull it forward."
+  (let ((fixture (my-test-agent-shell-restored-buffer
+                  '(("q1" . "a1") ("q2" . "a2")))))
+    (unwind-protect
+        (with-current-buffer (plist-get fixture :buffer)
+          (let ((input-start (+ (plist-get fixture :prompt-start)
+                                (length "Mock> "))))
+            (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                       (lambda (&rest _args) (plist-get fixture :buffer))))
+              (my/agent-shell-goto-last-interaction
+               (lambda (&rest _args) (goto-char input-start)))
+              (should (= (point) input-start)))))
+      (kill-buffer (plist-get fixture :buffer)))))
+
+(ert-deftest my-agent-shell-goto-last-interaction-skips-quoted-markers ()
+  "Ignore the delimiter literal quoted in response text without the property."
+  (let ((fixture (my-test-agent-shell-restored-buffer
+                  '(("q1" . "a1") ("q2" . "a2"))
+                  "quoted <shell-maker-end-of-prompt> text\n\n")))
+    (unwind-protect
+        (with-current-buffer (plist-get fixture :buffer)
+          (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                     (lambda (&rest _args) (plist-get fixture :buffer))))
+            (my/agent-shell-goto-last-interaction
+             (lambda (&rest _args) (goto-char (point-min))))
+            (should (= (point) (plist-get fixture :prompt-start)))))
+      (kill-buffer (plist-get fixture :buffer)))))
+
+(ert-deftest my-agent-shell-goto-last-interaction-skips-prompt-text ()
+  "Do not mistake prompt-like text in the submitted input for the prompt."
+  (let ((fixture (my-test-agent-shell-restored-buffer
+                  '(("q1" . "a1") ("ask about Mock> prompt" . "a2")))))
+    (unwind-protect
+        (with-current-buffer (plist-get fixture :buffer)
+          (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                     (lambda (&rest _args) (plist-get fixture :buffer))))
+            (my/agent-shell-goto-last-interaction
+             (lambda (&rest _args) (goto-char (point-min))))
+            (should (= (point) (plist-get fixture :prompt-start)))))
+      (kill-buffer (plist-get fixture :buffer)))))
+
+(ert-deftest my-agent-shell-goto-last-interaction-without-history ()
+  "Do nothing when the buffer has no interaction delimiter."
+  (let ((fixture (my-test-agent-shell-restored-buffer nil))
+        (shell nil))
+    (setq shell (plist-get fixture :buffer))
+    (unwind-protect
+        (with-current-buffer shell
+          (cl-letf (((symbol-function 'agent-shell--shell-buffer)
+                     (lambda (&rest _args) shell)))
+            (should (eq (my/agent-shell-goto-last-interaction
+                         (lambda (&rest _args)
+                           (goto-char (point-min))
+                           'orig-result))
+                        'orig-result))
+            (should (= (point) (point-min)))))
+      (kill-buffer shell))))
+
+(ert-deftest my-agent-shell-goto-last-interaction-advice-installed ()
+  "The advice is installed when agent-shell loads."
+  (require 'agent-shell)
+  (should (advice-member-p 'my/agent-shell-goto-last-interaction
+                           'agent-shell-goto-last-interaction)))
+
 ;;; agent-shell dashboard parsers
 
 (defun my-test-with-transcript-file (content fn)
