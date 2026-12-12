@@ -716,7 +716,9 @@ before the delimiter line; the advice must not pull it forward."
   "Load agent-shell before calling the dashboard command.
 The dashboard's autoload requires agent-shell itself; loading it
 first keeps the `use-package :after' handler from re-entering the
-dashboard file and evaluating the package twice."
+dashboard file and evaluating the package twice.  The dashboard is
+called with `call-interactively' (the package only displays itself
+on an interactive call), so the stub is an interactive command."
   (let (calls)
     (cl-letf (((symbol-function 'require)
                (lambda (feature &rest _args)
@@ -724,6 +726,7 @@ dashboard file and evaluating the package twice."
                  nil))
               ((symbol-function 'agent-shell-dashboard)
                (lambda ()
+                 (interactive)
                  (push 'dashboard calls))))
       (my-agent-shell-dashboard))
     (should (equal (nreverse calls) '(agent-shell dashboard)))))
