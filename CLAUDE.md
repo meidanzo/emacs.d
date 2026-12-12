@@ -57,8 +57,16 @@
 
 运行（怎么跑）：
 - 经项目测试入口运行 ERT（入口内部可用 batch Emacs）。
+- 启动/显示矩阵：`make test-matrix`（batch、直接 TTY、daemon、
+  daemon+client；GUI 在 Xvfb 下跑，Emacs 无 X 支持或 Xvfb 缺失时 GUI 项
+  SKIP；CI 的 setup-emacs 无 X，只跑 TTY/daemon，GUI 本地跑；
+  `MATRIX_REQUIRE_GUI=1` 仅用于本地强制；pre-commit 不跑）。
+- 交互场景：`make test-elate`（需要 elate；跑 `tests/elate/interactive.eld`，
+  覆盖 post-command-hook、minibuffer/C-g、undo、keyboard macro；
+  pre-commit/CI 不跑）。
 - 隔离加载验证走项目自带 test/build 入口；没有入口时用 elate 沙箱。
-- 改完在活会话经 `emacsclient` eval 确认 (例外见 "batch Emacs 例外" 节)。
+- 有活 daemon/server 时，改完经 `emacsclient` eval 做只读确认；
+  没有时用 `make test-matrix` 的隔离 daemon 或 elate 确认，不强行启动用户会话。
 - 尽可能测试配置加载；检查依赖项和包可用性。
 - 绝不在没有实际运行证据的情况下声称测试通过。
 
@@ -68,7 +76,8 @@
 
 ## 4. 代码审查
 
-- 审查 Emacs 配置时另起终端 daemon 验证，避免污染用户活会话。
+- 审查 Emacs 配置时用隔离 daemon（`make test-matrix`）或 elate 验证，
+  避免污染用户活会话；需要交互行为（键、minibuffer、transient）时用 elate。
 - 审查完整的 Git diff。
 - 检查非预期的行为变更。
 - 检查重复配置（已由 `make lint` 覆盖）。
@@ -85,11 +94,17 @@
 - 同时更新 Makefile、测试入口等相关文件。
 - 交互式测试脚本（elate 场景等）不放进 Hook 自动执行；
   pre-commit 只跑批处理 make test。
-- elate 沙箱：复制真实配置，只有包目录指向真实 elpa；运行后检查
-  真实 elpa 未被修改。
+- elate 沙箱：`tests/elate/harness.el` 把真实配置和 elpa 复制到 sandbox
+  HOME；`make test-elate` 运行后检查真实 elpa 未被修改。
+- `make test-matrix` / `make test-elate` 使用 GNU/Linux 工具特性
+  （`timeout --kill-after`、`script -e`、`pgrep`、`find -quit`）.
+- `make test-matrix` 是非交互的启动/显示矩阵；键、minibuffer、transient
+  等交互行为仍用 elate，矩阵不能代替。
 
 ## 6. batch Emacs 例外
 
-- 只读解析、括号检查、byte-compile 检查优先走项目入口或 `emacsclient`；两者都不可用时，才允许 `emacs --batch -Q`。
-- 必须带超时，不加载用户配置，不连接 daemon，不 load 被检查文件。
+- 只读解析、括号检查、byte-compile 检查优先走项目入口或 `emacsclient`；两者都不可用时，才允许 ad-hoc `emacs --batch -Q`。
+- 项目自带 test/build 入口（`make test`、`make test-matrix`、`make compile`）
+  可以加载配置；本例外只限制 ad-hoc batch 检查。
+- ad-hoc 检查必须带超时，不加载用户配置，不连接用户 daemon，不 load 被检查文件。
 - 这是对"只用 emacsclient"规则的明确例外，仅限上述用途。

@@ -37,5 +37,9 @@ jobs:
     - name: Run tests
       run: make test
 
+    - name: Run startup matrix
+      # setup-emacs builds Emacs without X; the matrix skips GUI modes.
+      run: make test-matrix
+
     - name: Run lint
       run: make lint
