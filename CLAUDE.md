@@ -3,6 +3,12 @@
 本文件只保留无法机械检查的过程规则。静态检查已转移到 `make lint`
 （CI 每次执行）与 `make compile`，见 Makefile 与 .github/workflows/test.yml。
 
+## 0. 维护指南
+
+- 当自动化检查规则变化时（如 make lint 增加新检查项），更新相应章节
+- 当发现规则与实际冲突时，先在报告中说明，再更新文档
+- 不要在此文件中记录可以通过代码或配置表达的规则
+
 ## 1. 通用规则
 
 - 使用地道、符合 GNU 约定的 Emacs Lisp（docstring 约定由 `make lint`
@@ -35,7 +41,7 @@
 - 测试脚本放置：ert-deftest 只允许出现在 tests/ 与 lisp/test-ide-config.el。
 
 `make compile`（pre-commit 与 CI 已跑）继续报告 byte-compile 警告数；
-当前基线 383，只增不减为佳。变量与函数命名仍需人工留意。
+当前基线 383，理想趋势是只减不增。新增代码不应引入新警告。变量与函数命名仍需人工留意。
 
 ## 3. 测试
 
