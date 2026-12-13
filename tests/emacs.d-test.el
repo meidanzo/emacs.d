@@ -761,4 +761,106 @@ state takes precedence; the config restores the ones shadowed."
       (should (eq (key-binding (kbd (car binding)))
                   (cdr binding))))))
 
+;; --- require-package / partial-install hardening (init-elpa.el) ---
+;; A truncated tar download can leave a package dir with -pkg.el but no
+;; -autoloads.el; `package-installed-p' then skips it while
+;; `package-quickstart-refresh' aborts on the missing autoloads, breaking
+;; every later install.  These tests pin the cleanup + retry behaviour.
+;; The functions under test are defined by init-elpa.el, loaded by init.el
+;; before this file (see the `make test' entry).
+
+(ert-deftest my-package-partial-dir-p-detects-missing-autoloads ()
+  "A dir with -pkg.el but no -autoloads.el is partial; others are not."
+  (let* ((tmp (make-temp-file "pkg-partial" t))
+         (partial (expand-file-name "foo-1.0" tmp))
+         (complete (expand-file-name "bar-1.0" tmp))
+         (plain (expand-file-name "notpkg" tmp)))
+    (unwind-protect
+        (progn
+          (make-directory partial)
+          (write-region "" nil (expand-file-name "foo-pkg.el" partial))
+          (make-directory complete)
+          (write-region "" nil (expand-file-name "bar-pkg.el" complete))
+          (write-region "" nil (expand-file-name "bar-autoloads.el" complete))
+          (make-directory plain)
+          (should (my-package-partial-dir-p partial))
+          (should-not (my-package-partial-dir-p complete))
+          (should-not (my-package-partial-dir-p plain)))
+      (delete-directory tmp t))))
+
+(ert-deftest my-package-clean-partials-removes-only-partials ()
+  "Cleaning removes partial package dirs and keeps complete ones."
+  (let* ((tmp (make-temp-file "pkg-clean" t))
+         (package-user-dir tmp))
+    (unwind-protect
+        (progn
+          (make-directory (expand-file-name "foo-1.0" tmp))
+          (write-region "" nil (expand-file-name "foo-1.0/foo-pkg.el" tmp))
+          (make-directory (expand-file-name "bar-1.0" tmp))
+          (write-region "" nil (expand-file-name "bar-1.0/bar-pkg.el" tmp))
+          (write-region "" nil (expand-file-name "bar-1.0/bar-autoloads.el" tmp))
+          (my-package-clean-partials)
+          (should-not (file-directory-p (expand-file-name "foo-1.0" tmp)))
+          (should (file-directory-p (expand-file-name "bar-1.0" tmp))))
+      (delete-directory tmp t))))
+
+(ert-deftest my-package-clean-partials-noop-when-dir-missing ()
+  "Cleaning is a no-op (no error) when `package-user-dir' is absent.
+Regression: a fresh checkout has no elpa/ dir yet; `directory-files'
+on it would signal \"Opening directory\" and abort init."
+  (let* ((tmp (make-temp-file "pkg-missing" t))
+         (package-user-dir (expand-file-name "no-such-elpa" tmp)))
+    (unwind-protect
+        (progn
+          (should-not (file-directory-p package-user-dir))
+          (my-package-clean-partials))
+      (delete-directory tmp t))))
+
+(ert-deftest require-package-retries-after-cleaning-partial ()
+  "A failed install is cleaned up and retried, then succeeds."
+  (let* ((tmp (make-temp-file "pkg-retry" t))
+         (package-user-dir tmp)
+         (package-archive-contents '((foo . nil)))
+         (calls 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'package-installed-p)
+                   (lambda (&rest _) nil))
+                  ((symbol-function 'package-install)
+                   (lambda (_pkg)
+                     (setq calls (1+ calls))
+                     (make-directory (expand-file-name "foo-1.0" tmp))
+                     (write-region "" nil
+                                   (expand-file-name "foo-1.0/foo-pkg.el" tmp))
+                     (if (= calls 1)
+                         (error "simulated truncated download")
+                       (write-region
+                        "" nil
+                        (expand-file-name "foo-1.0/foo-autoloads.el" tmp))))))
+          (require-package 'foo)
+          (should (= calls 2))
+          (should (file-exists-p
+                   (expand-file-name "foo-1.0/foo-autoloads.el" tmp))))
+      (delete-directory tmp t))))
+
+(ert-deftest require-package-signals-and-cleans-after-persistent-failure ()
+  "After three failed attempts it signals and leaves no partial dir."
+  (let* ((tmp (make-temp-file "pkg-fail" t))
+         (package-user-dir tmp)
+         (package-archive-contents '((foo . nil)))
+         (calls 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'package-installed-p)
+                   (lambda (&rest _) nil))
+                  ((symbol-function 'package-install)
+                   (lambda (_pkg)
+                     (setq calls (1+ calls))
+                     (make-directory (expand-file-name "foo-1.0" tmp))
+                     (write-region "" nil
+                                   (expand-file-name "foo-1.0/foo-pkg.el" tmp))
+                     (error "simulated persistent failure"))))
+          (should-error (require-package 'foo))
+          (should (= calls 3))
+          (should-not (file-directory-p (expand-file-name "foo-1.0" tmp))))
+      (delete-directory tmp t))))
+
 (ert-run-tests-batch-and-exit)

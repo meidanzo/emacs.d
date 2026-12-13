@@ -220,14 +220,62 @@ You still need modify `package-archives' in \"init-elpa.el\" to PERMANENTLY use 
 (advice-add 'package--add-to-archive-contents :around #'my-package--add-to-archive-contents-hack)
 
 ;; On-demand installation of packages
+
+(defun my-package-partial-dir-p (dir)
+  "Return non-nil if DIR is a partially installed package directory.
+A `package-install' that fails while unpacking its tar (for example a
+download truncated by a flaky proxy) can leave a directory that has a
+-pkg.el file but no -autoloads.el file.  `package-installed-p' then
+reports the package as installed, yet `package-quickstart-refresh'
+aborts with `insert-file-contents' on the missing autoloads file, which
+breaks every subsequent install.  Such a directory must be removed so
+the package gets installed again."
+  (and (file-directory-p dir)
+       (directory-files dir nil "-pkg\\.el\\'")
+       (not (directory-files dir nil "-autoloads\\.el\\'"))))
+
+(defun my-package-clean-partials ()
+  "Remove partially installed packages from `package-user-dir'.
+See `my-package-partial-dir-p'.  Run before installing packages so a
+leftover partial install cannot abort `package-quickstart-refresh'.
+Do nothing when `package-user-dir' does not exist yet (fresh checkout,
+before the first package creates it)."
+  (when (file-directory-p package-user-dir)
+    (dolist (dir (directory-files package-user-dir t "\\`[^.]"))
+      (when (my-package-partial-dir-p dir)
+        (delete-directory dir t)))))
+
+(defun my-package-delete-partial (package)
+  "Remove partial install directories for PACKAGE.
+See `my-package-partial-dir-p'."
+  (dolist (dir (file-expand-wildcards
+                (expand-file-name (format "%s-*" package) package-user-dir)))
+    (when (my-package-partial-dir-p dir)
+      (delete-directory dir t))))
+
 (defun require-package (package &optional min-version no-refresh)
   "Ask elpa to install given PACKAGE with MIN-VERSION.
-If NO-REFRESH is nil, `package-refresh-contents' is called."
+If NO-REFRESH is nil, `package-refresh-contents' is called.
+A failed install can leave a partial directory that breaks
+`package-quickstart-refresh' for every later install; remove it and
+retry a couple of times before giving up (see `my-package-partial-dir-p')."
   (unless (package-installed-p package min-version)
     (unless (or (assoc package package-archive-contents) no-refresh)
       (message "Missing package: %s" package)
       (package-refresh-contents))
-    (package-install package)))
+    (let ((done nil)
+          (attempts 0))
+      (while (not done)
+        (condition-case err
+            (progn (package-install package)
+                   (setq done t))
+          (error
+           (my-package-delete-partial package)
+           (setq attempts (1+ attempts))
+           (if (>= attempts 3)
+               (signal (car err) (cdr err))
+             (message "require-package: %s install failed (%s), retry %d"
+                      package (error-message-string err) attempts))))))))
 
 ;; MELPA 预编译的 marginalia.elc 是在 compat-31 shim 未定义的环境下编译的,
 ;; 其中 (compat-call seconds-to-string time 'expanded 'abbrev) 被展开为直接
@@ -241,6 +289,11 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
                                      package-user-dir)))))
     (when elc (delete-file elc))))
 (advice-add 'package-install :after #'my-marginalia-drop-elc)
+
+;; A partial install left by an earlier failed run (truncated download)
+;; would otherwise abort `package-quickstart-refresh' on every install
+;; below; remove such leftovers first so this run can heal them.
+(my-package-clean-partials)
 
 ;;------------------------------------------------------------------------------
 ;; Fire up package.el and ensure the following packages are installed.
