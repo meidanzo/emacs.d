@@ -386,7 +386,7 @@ Covers the CLAUDE.md duplicate-config rule."
                  (mapconcat #'lint-dup-format violations "\n")))))))
 
 (defconst lint-test-allowed-locations
-  '(("tests" . nil) ("lisp/test-ide-config.el" . t))
+  '(("tests" . nil))
   "Where ert-deftest may appear: (prefix . exact-file-p).")
 
 (defconst lint-test-excluded-dirs
@@ -396,7 +396,7 @@ Covers the CLAUDE.md duplicate-config rule."
 Third-party and state directories are not ours to police.")
 
 (ert-deftest lint-tests-in-tests-dir ()
-  "ert-deftest must live in tests/ or lisp/test-ide-config.el.
+  "ert-deftest must live in tests/.
 Covers the CLAUDE.md rule that test scripts go in tests/."
   (let ((violations nil))
     (dolist (file (directory-files-recursively lint-root "\\.el\\'"))
@@ -416,7 +416,7 @@ Covers the CLAUDE.md rule that test scripts go in tests/."
               (push rel violations))))))
     (when violations
       (ert-fail
-       (format "ert-deftest outside tests/ or lisp/test-ide-config.el:\n%s"
+       (format "ert-deftest outside tests/:\n%s"
                (mapconcat (lambda (violation)
                             (format "  %s" violation))
                           violations "\n"))))))

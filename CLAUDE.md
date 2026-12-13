@@ -38,7 +38,7 @@
   扫描顶层 form 的 define-key/global-set-key/evil-define-key/
   general-define-key/my-comma-leader-def 五种写法（global-set-key
   视作 define-key global-map）；嵌套或计算式绑定不在覆盖内。
-- 测试脚本放置：ert-deftest 只允许出现在 tests/ 与 lisp/test-ide-config.el。
+- 测试脚本放置：ert-deftest 只允许出现在 tests/。
 
 `make compile`（pre-commit 与 CI 已跑）继续报告 byte-compile 警告数；
 当前基线 374，理想趋势是只减不增。新增代码不应引入新警告。变量与函数命名仍需人工留意。

@@ -62,7 +62,7 @@ compile: install
 # Run tests.
 test: compile spellcheck
 	@$(EMACS) $(EMACS_BATCH_OPTS) -l init.el -l tests/emacs.d-test.el
-	@$(EMACS) -Q --batch -l lisp/test-ide-config.el -f ert-run-tests-batch-and-exit
+	@$(EMACS) -Q --batch -l tests/test-ide-config.el -f ert-run-tests-batch-and-exit
 
 # Exercise the real init in batch, direct TTY, daemon, and daemon-client
 # modes; direct GUI and daemon+GUI run under Xvfb when Emacs has X support.

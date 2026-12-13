@@ -9,10 +9,10 @@
 ;; ELPA packages normally provide (`my-comma-leader-def',
 ;; `my-buffer-file-temp-p', google-c-style) are replaced by stubs.
 ;;
-;; Run it from the directory that holds the init-*.el files (the Makefile
-;; uses `$(EMACS)'; it is the `$EMACS' executable here):
+;; Run from the repository root (the Makefile uses `$(EMACS)'; it is
+;; the `$EMACS' executable here):
 ;;
-;;   $EMACS -Q --batch -l test-ide-config.el -f ert-run-tests-batch-and-exit
+;;   $EMACS -Q --batch -l tests/test-ide-config.el -f ert-run-tests-batch-and-exit
 ;;
 ;; For the real machine (programs, grammars, packages) use
 ;; `M-x my-ide-doctor' in the running Emacs instead.
@@ -33,8 +33,14 @@
 (declare-function eglot-path-to-uri "eglot")
 
 (defvar test-ide-dir
-  (file-name-directory (or load-file-name buffer-file-name default-directory))
-  "Directory holding the init files under test.")
+  (expand-file-name
+   "../lisp"
+   (file-name-directory
+    (or load-file-name buffer-file-name default-directory)))
+  "Directory holding the init files under test.
+
+Same idiom as tests/emacs.d-test.el: walk up one level from where
+this file lives (tests/) and append \"lisp/\".")
 
 ;;; Harness
 
