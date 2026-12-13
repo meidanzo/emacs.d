@@ -513,6 +513,11 @@ viewport behaves exactly as it would without this configuration."
                        subdir)))
   (setq agent-shell-dot-subdir-function #'my/agent-shell-dot-subdir))
 
+;; reply 快捷键在 agent-shell 加载前绑定, 声明命令以免 byte-compile 警告.
+(declare-function agent-shell-viewport-reply-more "agent-shell-viewport")
+(declare-function agent-shell-viewport-reply-again "agent-shell-viewport")
+(declare-function agent-shell-viewport-reply-continue "agent-shell-viewport")
+
 ;;; agent-shell 键位 (migrated from ~/.custom.el)
 ;; evil 的 normal/visual 态按键优先于 major-mode map, 会遮蔽包自带的 TAB/r/R/+/-/q
 ;; 等键; 用 evil-define-key 绑回 evil 状态 map(insert 态本就不被遮蔽, 不动).
@@ -563,8 +568,11 @@ viewport behaves exactly as it would without this configuration."
     "+" #'agent-shell-markdown-image-scale-increase
     "-" #'agent-shell-markdown-image-scale-decrease
     (kbd ", c c") #'agent-shell-viewport-interrupt) ; 中断(遮蔽全局 ,cc 注释复制)
-  ;; view 的 ", c ..." leader 键(normal 态)与 q(原被 evil 录制宏遮蔽);
-  ;; , c t 遮蔽全局 ,ct(注释 HTML 标签).
+  ;; view 的 ", c ..." leader 键与包自带的单键(normal 态).
+  ;; m/a/c/o/s/t/? 原被 evil 的 set-marker/append/change/open-below/
+  ;; substitute/find-char-to/search-backward 遮蔽, 在只读 view buffer 里
+  ;; 无意义或报错, 恢复为包命令; q 遮蔽 evil 录制宏, , c t 遮蔽全局
+  ;; ,ct(注释 HTML 标签).  r/R 已在上一块恢复.
   (evil-define-key 'normal agent-shell-viewport-view-mode-map
     (kbd ", c m") #'agent-shell-viewport-set-session-mode
     (kbd ", c n") #'agent-shell-viewport-cycle-session-mode
@@ -572,6 +580,13 @@ viewport behaves exactly as it would without this configuration."
     (kbd ", c h") #'agent-shell-viewport-help-menu
     (kbd ", c v") #'agent-shell-viewport-set-session-model
     (kbd ", c t") #'agent-shell-viewport-set-session-thought-level
+    "m" #'agent-shell-viewport-reply-more
+    "a" #'agent-shell-viewport-reply-again
+    "c" #'agent-shell-viewport-reply-continue
+    "s" #'agent-shell-viewport-set-session-mode
+    "t" #'agent-shell-viewport-set-session-thought-level
+    "o" #'agent-shell-other-buffer
+    "?" #'agent-shell-viewport-help-menu
     "q" #'bury-buffer)
   ;; edit 侧的 ", c ..." leader 键(normal 态; ,c c 是发送而非中断).
   (evil-define-key 'normal agent-shell-viewport-edit-mode-map
