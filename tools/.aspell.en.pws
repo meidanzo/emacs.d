@@ -1,4 +1,4 @@
-personal_ws-1.1 en 381
+personal_ws-1.1 en 384
 acodec
 adoc
 aider
@@ -31,6 +31,7 @@ camelcase
 cands
 capf
 capitaomorte
+chcp
 chinese
 cli
 cliphist
@@ -123,6 +124,7 @@ gc
 gclip
 gemfile
 gemspec
+gitconfig
 github
 globals
 gmail

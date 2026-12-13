@@ -124,5 +124,7 @@
 (autoload 'combobulate-navigate-previous "combobulate" "" t)
 (autoload 'combobulate-navigate-next "combobulate" "" t)
 (autoload 'combobulate-navigate-up "combobulate" "" t)
+(autoload 'tsr-rename "tsr" "" t)
+
 (provide 'init-autoload)
 ;;; init-autoload.el ends here

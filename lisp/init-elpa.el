@@ -410,8 +410,8 @@ If NO-REFRESH is nil, `package-refresh-contents' is called."
 ;; modeline
 (require-package 'doom-modeline)
 
-(when my-emacs30-p (require-package 'macher))
-(when my-emacs30-p (require-package 'mcp))
+(require-package 'macher)
+(require-package 'mcp)
 
 ;; magit sometime use packages which not released yet
 ;; so we place it at the end to make sure other packages are installed first

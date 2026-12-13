@@ -8,7 +8,7 @@ English | [[file:README-zh.org][中文]]
 - Fast
 - Robust. Packages could be installed without network
 - Support Windows. Find&Grep needs only minimum setup on Windows
-- Tested with Emacs 29.1 on Linux/Windows10/macOS/MSYS2/Cygwin
+- Tested with Emacs 30.1 on Linux/Windows10/macOS/MSYS2/Cygwin
 - Vanilla key bindings and directory layout is respected
 - Works in [[https://packages.debian.org/emacs-nox][emacs-nox]] and [[http://www.putty.org/][PuTTY]]
 
@@ -80,6 +80,7 @@ English | [[file:README-zh.org][中文]]
   - [[#pdf-tools][pdf-tools]]
   - [[#latex-mode][LaTeX-mode]]
 - [[#support-legacy-emacs-versions][Support legacy Emacs versions]]
+  - [[#emacs-29][Emacs 29]]
   - [[#emacs-28][Emacs 28]]
   - [[#emacs-27][Emacs 27]]
   - [[#emacs-26][Emacs 26]]
@@ -93,7 +94,7 @@ English | [[file:README-zh.org][中文]]
 - [[#license][License]]
 
 * Checklist
-- Emacs 29 or higher version is required
+- Emacs 30 or higher version is required
 - Please read FAQ to disable [[http://www.vim.org][Vim]] key bindings
 - Please read section "Key bindings" to learn key bindings
 - Windows users had better download the version with dependencies bundled. For example, download "emacs-29.1-x86_64.zip" instead of "emacs-29.1-x86_64-no-deps.zip"
@@ -241,7 +242,7 @@ At minimum, you need learn:
 *** Step 3, know org-mode basics
 [[http://orgmode.org/][Org-mode]] is for notes-keeping and planning.
 
-Please watch [[https://www.youtube.com/watch?v=oJTwQvgfgMM][Carsten Dominik's talk]]. It's really simple. The only hot key to remember is =Tab=.
+Please watch [[https://www.youtube.com/watch?v=oJTwQvgfgMM][Emacs Org-mode - a system for note-taking and project planning]].
 *** Step 4, start from a real world problem
 You can visit [[http://www.emacswiki.org/emacs/][EmacsWiki]] for the solution. Newbies can ask for help at [[http://www.reddit.com/r/emacs/]].
 *** Step 5 (optional), improve your shell/cli skills
@@ -536,7 +537,7 @@ Please note [[http://emacswiki.org/emacs/ParEdit][paredit-mode]] is enabled when
 ** Use [[https://github.com/Malabarba/smart-mode-line][smart-mode-line]] or [[https://github.com/milkypostman/powerline][powerline]]?
 Comment out =(require 'init-modeline)= in =init.el= at first.
 ** Key bindings don't work?
-Other desktop applications may intercept the key bindings. For example, [[https://github.com/redguardtoo/emacs.d/issues/320][it's reported QQ on windows 8 can intercept "M-x"]].
+Other desktop applications may [[https://github.com/redguardtoo/emacs.d/issues/320][intercept the key bindings]].
 ** Org-mode
 Press =M-x org-version=, then read online manual to set up.
 
@@ -766,6 +767,10 @@ set synctex-editor-command "emacsclient --no-wait +%{line} %{input}"
 For more detailed implementation and design explanations, please refer to the comments in =init-LaTeX-mode.el= and the documentation of the related plugins.
 
 * Support legacy Emacs versions
+** Emacs 29
+Version 4.3 is the last version to support =Emacs 29=
+Please use [[https://github.com/redguardtoo/emacs.d/archive/4.3.zip]] and [[https://github.com/redguardtoo/myelpa/archive/4.3.zip]].
+
 ** Emacs 28
 Version 4.2 is the last version to support =Emacs 28=
 Please use [[https://github.com/redguardtoo/emacs.d/archive/4.2.zip]] and [[https://github.com/redguardtoo/myelpa/archive/4.2.zip]].

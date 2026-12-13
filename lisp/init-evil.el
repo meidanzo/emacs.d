@@ -89,14 +89,17 @@
 ;; {{ Nearby file path as Evil text objects.
 ;; vif: select filename (inner)
 ;; vaf: select full path (outer)
-;; /home/user/main.cpp
-;; Examples:main.cpp
+;;
+;; Examples:
 ;;   /home/user/main.cpp
 ;;   "/home/user/main.cpp"
 ;;   open /home/user/main.cpp, please
 ;;   ../src/main.cpp
 ;;   C:\hello\world\test.exe
+;;   https://google.com/
+;;   https://google.com///
 ;;
+
 (defun my-evil-path-not-path-char (ch)
   "Return non-nil if CH is a path token boundary."
   (or (null ch)
@@ -105,7 +108,10 @@
                      ?< ?>
                      ?\( ?\)
                      ?\[ ?\]
-                     ?` ?{ ?}))))
+                     ?` ?{ ?}
+                     ?= ?,
+                     ?:
+                     ?： ?， ?。 ?、 ?； ?“ ?” ?‘ ?’))))
 
 (defun my-evil-path-is-separator-char (ch)
   "Return non-nil if CH is a path separator."
@@ -114,50 +120,95 @@
 (defun my-evil-path--trim-end (begin end)
   "Remove trailing punctuation from region [BEGIN, END)."
   (while (and (> end begin)
-              (memq (char-before end) '(?, ?. ?\;)))
+              (memq (char-before end)
+                    '(?, ?. ?\; ?。 ?， ?、 ?；)))
     (setq end (1- end)))
   end)
 
+(defun my-evil-path--expand-scheme (begin)
+  "If BEGIN is preceded by a scheme, expand BEGIN to include it.
+Return the new BEGIN."
+  (save-excursion
+    (goto-char begin)
+    (let ((p begin))
+      (when (and (> p (point-min))
+                 (eq (char-before p) ?:)
+                 (memq (char-after p) '(?/ ?\\)))
+        (let ((q (1- p)))
+          (while (and (> q (point-min))
+                      (let ((c (char-before q)))
+                        (or (and (>= c ?a) (<= c ?z))
+                            (and (>= c ?A) (<= c ?Z)))))
+            (setq q (1- q)))
+          (when (< q (1- p))
+            (setq p q))))
+      p)))
+
 (defun my-evil-path--candidate-from-token (begin end)
   "Extract a path candidate from token [BEGIN, END).
-Return (PATH-BEGIN FILENAME-BEGIN END).
+
+Return (PATH-BEGIN FILENAME-BEGIN FILENAME-END PATH-END).
 All positions use exclusive END convention.
+
 Return nil if the token does not contain a valid path."
-  (let* ((trimmed-end (my-evil-path--trim-end begin end))
-         last-separator
+  (let* ((path-end (my-evil-path--trim-end begin end))
+         (last-separator nil)
          (pos begin))
 
     ;; Find the last path separator.
-    (while (< pos trimmed-end)
+    (while (< pos path-end)
       (when (my-evil-path-is-separator-char
              (char-after pos))
         (setq last-separator pos))
       (setq pos (1+ pos)))
 
-    ;; A valid path must have a filename after its
-    ;; last separator.
-    (when (and last-separator
-               (< (1+ last-separator) trimmed-end))
-      (list begin
-            (1+ last-separator)
-            trimmed-end))))
+    (when last-separator
+      (let* ((trailing-separator
+              (= (1+ last-separator) path-end))
+             (filename-end
+              (if trailing-separator
+                  last-separator
+                path-end))
+             (filename-separator
+              (if trailing-separator
+                  ;; Find the separator before trailing separators.
+                  (let ((p (1- last-separator)))
+                    (while (and (>= p begin)
+                                (not (my-evil-path-is-separator-char
+                                      (char-after p))))
+                      (setq p (1- p)))
+                    (and (>= p begin) p))
+                last-separator))
+             (filename-begin
+              (and filename-separator
+                   (1+ filename-separator)))
+             (real-begin
+              (my-evil-path--expand-scheme begin)))
+
+        ;; A valid path must contain a non-empty filename.
+        (when (and filename-begin
+                   (< filename-begin filename-end))
+          (list real-begin
+                filename-begin
+                filename-end
+                path-end))))))
 
 (defun my-evil-path--distance (pos begin end)
-  "Calculate distance from POS to path interval [BEGIN, END)."
+  "Calculate distance from POS to interval [BEGIN, END)."
   (cond
    ((< pos begin)
     (- begin pos))
-
-   ((> pos end)
+   ((>= pos end)
     (- pos end))
-
    (t
     0)))
 
 (defun my-evil-path-extract-region ()
   "Find the nearest file path around point.
-Return (PATH-BEGIN FILENAME-BEGIN END).
+
+Return (PATH-BEGIN FILENAME-BEGIN FILENAME-END PATH-END).
 All positions use [BEGIN, END) convention.
+
 Return nil if no path is found."
   (let ((origin (point))
         best
@@ -171,8 +222,10 @@ Return nil if no path is found."
         (if (my-evil-path-not-path-char (char-after))
             ;; Skip token boundaries.
             (forward-char 1)
+
           ;; Beginning of a token.
           (let ((token-begin (point)))
+
             ;; Move to the end of this token.
             (while (and (< (point) (point-max))
                         (not (my-evil-path-not-path-char
@@ -184,20 +237,22 @@ Return nil if no path is found."
                    (my-evil-path--candidate-from-token
                     token-begin
                     (point))))
+
               (when candidate
                 (let ((distance
                        (my-evil-path--distance
                         origin
                         (nth 0 candidate)
-                        (nth 2 candidate))))
+                        (nth 3 candidate))))
 
                   ;; Keep the nearest path.
                   ;; On equal distance, prefer the earlier path.
                   (when (or (null best-distance)
                             (< distance best-distance))
                     (setq best candidate
-                          best-distance distance)))))))))
-    best))
+                          best-distance distance))))))))
+
+      best)))
 
 (evil-define-text-object my-evil-path-inner-text-object
   (&optional count begin end type)
@@ -221,7 +276,7 @@ Return nil if no path is found."
     (when selected-region
       (evil-range
        (nth 0 selected-region)
-       (nth 2 selected-region)
+       (nth 3 selected-region)
        type
        :expanded t))))
 
@@ -460,38 +515,6 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
   :prefix ","
   :states '(normal visual))
 
-(defvar my-web-mode-element-rename-previous-tag nil
-  "Used by `my-rename-thing-at-point'.")
-
-(defun my-rename-thing-at-point (&optional n)
-  "Rename thing at point.
-If N > 0 and in html, repeating previous tag name operation.
-If N > 0 and in js, only occurrences in current N lines are renamed."
-  (interactive "P")
-  (cond
-   ((eq major-mode 'web-mode)
-    (unless (and n my-web-mode-element-rename-previous-tag)
-      (setq my-web-mode-element-rename-previous-tag (read-string "New tag name? ")))
-    (web-mode-element-rename my-web-mode-element-rename-previous-tag))
-
-   ((derived-mode-p 'js2-mode)
-    ;; use `js2-mode' parser, much smarter and works in any scope
-    (js2hl-rename-thing-at-point n))
-
-   (t
-    ;; simple string search/replace in function scope
-    (evilmr-replace-in-defun))))
-
-(defun my-beautfiy-code (&optional indent-offset)
-  "Beautify code using INDENT-OFFSET."
-  (interactive "P")
-  (cond
-   ((derived-mode-p 'js-mode)
-    (my-js-beautify indent-offset))
-
-   (t
-    (message "Can only beautify code written in python/javascript"))))
-
 (my-comma-leader-def
   "," 'evilnc-comment-operator
   "/" 'my-toggle-input-method
@@ -595,7 +618,6 @@ If N > 0 and in js, only occurrences in current N lines are renamed."
   "db" 'diff-lisp-diff-a-and-b
   "di" 'evilmi-delete-items
   "si" 'evilmi-select-items
-  "jb" 'my-beautfiy-code
   "jp" 'my-print-json-path
   ;; {{ @see http://ergoemacs.org/emacs/emacs_pinky_2020.html
   ;; `keyfreq-show' proved sub-window operations happen most.
