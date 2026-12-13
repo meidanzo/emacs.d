@@ -731,4 +731,34 @@ on an interactive call), so the stub is an interactive command."
       (my-agent-shell-dashboard))
     (should (equal (nreverse calls) '(agent-shell dashboard)))))
 
+;;; agent-shell viewport 快捷键
+
+(ert-deftest my-agent-shell-viewport-evil-normal-keybindings ()
+  "Viewport view mode keys survive Evil's normal-state keymap.
+The package binds them in its major-mode map, but Evil's normal
+state takes precedence; the config restores the ones shadowed."
+  (require 'agent-shell)
+  (with-temp-buffer
+    ;; The mode's header update needs a shell buffer; keybindings do not.
+    (cl-letf (((symbol-function 'agent-shell-viewport--update-header)
+               #'ignore))
+      (agent-shell-viewport-view-mode))
+    (unless evil-local-mode
+      (evil-local-mode 1))
+    (evil-normal-state)
+    (dolist (binding '(("m" . agent-shell-viewport-reply-more)
+                       ("a" . agent-shell-viewport-reply-again)
+                       ("c" . agent-shell-viewport-reply-continue)
+                       ("r" . agent-shell-viewport-reply)
+                       ("R" . agent-shell-viewport-quote-reply)
+                       ("s" . agent-shell-viewport-set-session-mode)
+                       ("t" . agent-shell-viewport-set-session-thought-level)
+                       ("?" . agent-shell-viewport-help-menu)
+                       ("o" . agent-shell-other-buffer)
+                       ("+" . agent-shell-markdown-image-scale-increase)
+                       ("-" . agent-shell-markdown-image-scale-decrease)
+                       ("q" . bury-buffer)))
+      (should (eq (key-binding (kbd (car binding)))
+                  (cdr binding))))))
+
 (ert-run-tests-batch-and-exit)
