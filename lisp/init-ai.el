@@ -648,7 +648,6 @@ viewport behaves exactly as it would without this configuration."
     (kbd ", c h") #'agent-shell-viewport-help-menu
     (kbd ", c v") #'agent-shell-viewport-set-session-model
     (kbd ", c t") #'agent-shell-viewport-set-session-thought-level
-    "m" #'agent-shell-viewport-reply-more
     "a" #'agent-shell-viewport-reply-again
     "c" #'agent-shell-viewport-reply-continue
     "s" #'agent-shell-viewport-set-session-mode

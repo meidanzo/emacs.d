@@ -829,8 +829,7 @@ state takes precedence; the config restores the ones shadowed."
     (unless evil-local-mode
       (evil-local-mode 1))
     (evil-normal-state)
-    (dolist (binding '(("m" . agent-shell-viewport-reply-more)
-                       ("a" . agent-shell-viewport-reply-again)
+    (dolist (binding '(("a" . agent-shell-viewport-reply-again)
                        ("c" . agent-shell-viewport-reply-continue)
                        ("r" . agent-shell-viewport-reply)
                        ("R" . agent-shell-viewport-quote-reply)
