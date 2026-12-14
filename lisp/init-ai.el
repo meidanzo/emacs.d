@@ -719,9 +719,12 @@ viewport behaves exactly as it would without this configuration."
 ;; agent-shell-permission-transient 尚未加载, 先声明符号以免字节编译警告.
 (declare-function agent-shell-permission-transient--find
                   "agent-shell-permission-transient")
+(declare-function agent-shell-permission-transient--request-shell-buffer
+                  "agent-shell-permission-transient")
 (declare-function agent-shell--emit-event "agent-shell")
 (declare-function agent-shell--start-idle-timer "agent-shell")
 (defvar agent-shell--state)
+(defvar agent-shell-permission-transient--current)
 
 (defun my/agent-shell-permission-transient-notify (orig permission)
   "Advice for the transient's permission responder.
@@ -762,6 +765,41 @@ does not record the activity.  Answering still makes core emit
 ;; agent-shell-permission-transient
 ;; 权限请求弹窗: 用 Transient 替换内联权限卡片.
 ;; README 建议 C-c C-p, 但该键已绑定 comint-previous-prompt, 改用空闲的 C-c C-q.
+;;
+;; viewport-first 兼容: 包把"会话窗口"锚定在 shell buffer 上
+;; (`--target-window' 只找 `agent-shell-mode' buffer 的窗口).  在
+;; viewport-first 交互下 shell buffer 常驻隐藏, target-window 为 nil,
+;; 自动弹窗 (`--popup-safe-p')、手动打开 (`agent-shell-permission-transient-menu'
+;; 的 user-error) 和菜单摆放 (`--display-buffer') 全部失效.  三条路径都经
+;; `--target-window' 取窗口, 所以 :around 它一个就能整体改道; 菜单渲染
+;; 之后 owner 也据此判定 (`--set-owner'), 跳转窗口一致.
+;; 依赖包内 double-hyphen API, 上游改名时需跟进.
+(defun my/agent-shell-permission-transient--viewport-window (shell-buffer)
+  "Return SHELL-BUFFER's on-screen viewport window, or nil.
+Non-nil only when `agent-shell-prefer-viewport-interaction' is on,
+SHELL-BUFFER is a live `agent-shell-mode' buffer, and its viewport is
+displayed in some visible window."
+  (and agent-shell-prefer-viewport-interaction
+       (my/agent-shell-shell-buffer-p shell-buffer)
+       (when-let* ((viewport (agent-shell-viewport--buffer
+                              :shell-buffer shell-buffer
+                              :existing-only t)))
+         (get-buffer-window viewport 'visible))))
+
+(defun my/agent-shell-permission-transient-target-window (orig)
+  "Advice for `agent-shell-permission-transient--target-window'.
+ORIG only finds the shell buffer's window, which stays hidden under
+`agent-shell-prefer-viewport-interaction'; fall back to the session's
+displayed viewport window.  Returns nil in the same cases ORIG does
+when the preference is off, keeping upstream behaviour unchanged."
+  (or (funcall orig)
+      (when-let* ((request agent-shell-permission-transient--current)
+                  (shell-buffer
+                   (agent-shell-permission-transient--request-shell-buffer
+                    request)))
+        (my/agent-shell-permission-transient--viewport-window
+         shell-buffer))))
+
 (use-package agent-shell-permission-transient
   :vc (:url "https://github.com/Jamie-Cui/agent-shell-permission-transient"
             :rev :newest)
@@ -769,10 +807,20 @@ does not record the activity.  Answering still makes core emit
   :config
   (define-key agent-shell-mode-map (kbd "C-c C-q")
               #'agent-shell-permission-transient-menu)
+  ;; C-c C-q 在 viewport 两个 keymap 里都空闲 (view 的 C-c C-p 是 peek
+  ;; last, 不能占), 补绑让权限菜单在 viewport buffer 里同样可达.
+  (with-eval-after-load 'agent-shell-viewport
+    (dolist (map (list agent-shell-viewport-view-mode-map
+                       agent-shell-viewport-edit-mode-map))
+      (define-key map (kbd "C-c C-q")
+                  #'agent-shell-permission-transient-menu)))
   (agent-shell-permission-transient-mode 1)
   ;; transient 接管权限请求后, 模式栏"待确认"计数不再变红, 见上面函数的说明.
   (advice-add 'agent-shell-permission-transient--responder :around
-              #'my/agent-shell-permission-transient-notify))
+              #'my/agent-shell-permission-transient-notify)
+  ;; viewport-first 下把 target 窗口改道到 viewport (见上面的说明).
+  (advice-add 'agent-shell-permission-transient--target-window :around
+              #'my/agent-shell-permission-transient-target-window))
 
 
 ;; org 转录

@@ -86,6 +86,13 @@ test-elate: install
 test-elate-dashboard: install
 	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/dashboard.eld" sh tests/elate/run.sh
 
+# Permission-transient-in-viewport regression: under
+# `agent-shell-prefer-viewport-interaction' the permission menu must open
+# (C-c C-q) and answer from the viewport even though the shell buffer is
+# hidden.  Same sandbox contract as test-elate.
+test-elate-permission-viewport: install
+	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/permission-viewport.eld" sh tests/elate/run.sh
+
 # Run static lint checks converted from CLAUDE.md rules
 # (tests/lint.el: parse, checkdoc baseline, dependency resolution,
 # duplicate config, test placement).

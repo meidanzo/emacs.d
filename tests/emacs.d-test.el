@@ -20,6 +20,7 @@
 (defvar agent-shell-gc-mode)
 (defvar agent-shell-gc-poll-interval)
 (defvar agent-shell-gc-store-file)
+(defvar agent-shell-permission-transient--current)
 
 (ert-deftest test-general ()
   (should t))
@@ -475,6 +476,88 @@ before the delimiter line; the advice must not pull it forward."
   (require 'agent-shell)
   (should (advice-member-p 'my/agent-shell-goto-last-interaction
                            'agent-shell-goto-last-interaction)))
+
+;;; agent-shell-permission-transient viewport 支持
+
+(ert-deftest my-agent-shell-permission-transient-viewport-window-gates ()
+  "Return the viewport window only for a live shell with the preference on."
+  (let ((agent-shell-prefer-viewport-interaction t)
+        (shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*"))
+        window)
+    (unwind-protect
+        (progn
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          ;; No viewport on screen yet (not even displayed).
+          (should-not (my/agent-shell-permission-transient--viewport-window
+                       shell))
+          (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest _args) viewport))
+                    ((symbol-function 'get-buffer-window)
+                     (lambda (buffer &optional _frame)
+                       (and (eq buffer viewport) 'fake-window))))
+            (setq window (my/agent-shell-permission-transient--viewport-window
+                          shell))
+            (should (eq window 'fake-window))
+            ;; Preference off: never reroute, mirroring upstream behaviour.
+            (setq agent-shell-prefer-viewport-interaction nil)
+            (should-not
+             (my/agent-shell-permission-transient--viewport-window shell))
+            ;; Not an agent-shell buffer: no reroute either.
+            (setq agent-shell-prefer-viewport-interaction t)
+            (with-current-buffer shell (setq major-mode 'fundamental-mode))
+            (should-not
+             (my/agent-shell-permission-transient--viewport-window shell))))
+      (kill-buffer shell)
+      (kill-buffer viewport))))
+
+(ert-deftest my-agent-shell-permission-transient-target-window-falls-back ()
+  "Reroute the target window to the viewport when the shell has none."
+  (let ((agent-shell-permission-transient--current 'request)
+        (shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*")))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          (cl-letf (((symbol-function 'agent-shell-permission-transient--request-shell-buffer)
+                     (lambda (_request) shell))
+                    ((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest _args) viewport))
+                    ((symbol-function 'get-buffer-window)
+                     (lambda (buffer &optional _frame)
+                       (cond ((eq buffer viewport) 'viewport-window)
+                             ((eq buffer shell) 'shell-window)
+                             (t nil)))))
+            ;; Shell hidden (nil from ORIG), viewport on screen: reroute.
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (should (eq (my/agent-shell-permission-transient-target-window
+                           (lambda () nil))
+                          'viewport-window)))
+            ;; Preference off: ORIG's nil passes through untouched.
+            (let ((agent-shell-prefer-viewport-interaction nil))
+              (should-not (my/agent-shell-permission-transient-target-window
+                           (lambda () nil))))
+            ;; Shell itself displayed: ORIG wins, no viewport detour.
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (should (eq (my/agent-shell-permission-transient-target-window
+                           (lambda () 'shell-window))
+                          'shell-window)))))
+      (kill-buffer shell)
+      (kill-buffer viewport))))
+
+(ert-deftest my-agent-shell-permission-transient-target-window-no-request ()
+  "Stay nil when nothing is pending, without consulting the viewport."
+  (let ((agent-shell-permission-transient--current nil))
+    (should-not (my/agent-shell-permission-transient-target-window
+                 (lambda () nil)))))
+
+(ert-deftest my-agent-shell-permission-transient-advice-installed ()
+  "Both advices are installed when the package loads."
+  (require 'agent-shell-permission-transient)
+  (should (advice-member-p 'my/agent-shell-permission-transient-target-window
+                           'agent-shell-permission-transient--target-window))
+  (should (advice-member-p 'my/agent-shell-permission-transient-notify
+                           'agent-shell-permission-transient--responder)))
 
 ;;; agent-shell dashboard parsers
 
