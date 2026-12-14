@@ -56,6 +56,7 @@
 
 (defvar acp-logging-enabled)
 (defvar agent-shell-mode-map)
+(defvar agent-shell-manager-mode-map)
 (defvar agent-shell-agent-configs)
 (defvar agent-shell-anthropic-authentication)
 (defvar agent-shell-anthropic-claude-environment)
@@ -454,12 +455,59 @@ an existing one)."
                                                   :existing-only t)))
       (and viewport (get-buffer-window viewport)))))
 
+(defun my/agent-shell-manager--record-origin (orig &rest args)
+  "Record the window `agent-shell-manager-toggle' was invoked from.
+ORIG and ARGS are the advised function and its arguments.  The record
+lives in a window parameter on the manager window itself: each frame's
+manager keeps its own origin, and the record dies with the window.
+Show detection goes through `agent-shell-manager-mode' rather than the
+buffer name, so an upstream rename cannot silently disable it."
+  (let ((origin (selected-window)))
+    (prog1 (apply orig args)
+      (let ((manager (selected-window)))
+        (when (and (window-live-p origin)
+                   (not (eq origin manager))
+                   (with-current-buffer (window-buffer manager)
+                     (derived-mode-p 'agent-shell-manager-mode)))
+          (set-window-parameter manager
+                                'my/agent-shell-manager-origin origin))))))
+
+(defun my/agent-shell-manager--usable-target-p (window)
+  "Return non-nil when WINDOW can host the viewport via same-window display.
+`display-buffer-same-window' refuses side, dedicated and minibuffer
+windows; picking one would silently push the viewport into a fallback
+window while point stays behind."
+  (and (not (window-parameter window 'window-side))
+       (not (window-dedicated-p window))
+       (not (window-minibuffer-p window))))
+
+(defun my/agent-shell-manager--target-window ()
+  "Return the live window the viewport should replace, or nil.
+Prefer the origin window recorded on the selected manager window;
+fall back to the first window of the manager's frame that
+`my/agent-shell-manager--usable-target-p' accepts."
+  (let* ((manager (selected-window))
+         (origin (window-parameter manager 'my/agent-shell-manager-origin)))
+    (if (and (window-live-p origin)
+             (not (eq origin manager))
+             (my/agent-shell-manager--usable-target-p origin))
+        origin
+      (seq-find (lambda (w)
+                  (and (not (eq w manager))
+                       (my/agent-shell-manager--usable-target-p w)))
+                (window-list (window-frame manager) 'no-minibuf)))))
+
 (defun my/agent-shell-manager-goto-viewport (orig &rest args)
   "Advice for `agent-shell-manager-goto': prefer the viewport when set."
   (let ((buffer (tabulated-list-get-id)))
     (if (and agent-shell-prefer-viewport-interaction
              (my/agent-shell-shell-buffer-p buffer))
         (progn
+          ;; 先选中 viewport 要替换的窗口(原 buffer A 所在窗口):
+          ;; `agent-shell--display-buffer' 的 `display-buffer-same-window'
+          ;; 会落到这里, 而不是因 manager 侧窗 dedicated 而另开窗口.
+          (when-let* ((target (my/agent-shell-manager--target-window)))
+            (select-window target))
           (my/agent-shell-goto-viewport buffer)
           (agent-shell-manager--hide-window))
       (apply orig args))))
@@ -493,6 +541,8 @@ leave the display to `my/agent-shell-goto-viewport'."
         buffer))))
 
 (with-eval-after-load 'agent-shell-manager
+  (advice-add 'agent-shell-manager-toggle :around
+              #'my/agent-shell-manager--record-origin)
   (advice-add 'agent-shell-manager-goto :around
               #'my/agent-shell-manager-goto-viewport))
 (with-eval-after-load 'agent-shell-dashboard
@@ -962,7 +1012,11 @@ when the preference is off, keeping upstream behaviour unchanged."
   :after agent-shell
   :config
   (setopt agent-shell-manager-side 'bottom      ; left/right/top/bottom/nil
-          agent-shell-manager-transient nil)    ; t = 动作后自动收起
+          agent-shell-manager-transient t)      ; t = 动作后自动收起
+  ;; evil normal 态默认把 q 绑定为宏录制，遮蔽 major-mode map 里的
+  ;; q (`quit-window`)；绑回 evil normal 状态 map，使 q 关闭管理器窗口。
+  (evil-define-key 'normal agent-shell-manager-mode-map
+    "q" #'quit-window)
   ;; 管理器默认把"待确认权限数"标成黄色 warning、"Waiting" 用 keyword-face，
   ;; 与"待确认=红"的约定不一致，这里改成同一个红色 face。
   ;; 上游同时设置了 face 和 font-lock-face，substring-no-properties 会把两者一起去掉。

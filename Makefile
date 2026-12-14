@@ -7,7 +7,7 @@ PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
 
-.PHONY: test test-matrix test-elate test-elate-dashboard clean githooks spellcheck compile install lint mutation lint-baseline
+.PHONY: test test-matrix test-elate test-elate-dashboard test-elate-permission-viewport test-elate-manager-viewport clean githooks spellcheck compile install lint mutation lint-baseline
 
 # Delete byte-compiled files etc.
 clean:
@@ -92,6 +92,14 @@ test-elate-dashboard: install
 # hidden.  Same sandbox contract as test-elate.
 test-elate-permission-viewport: install
 	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/permission-viewport.eld" sh tests/elate/run.sh
+
+# Manager window-routing regression: RET on a manager row must place the
+# session viewport in the window the manager was opened from (recorded as
+# a window parameter on the manager window), hide the transient manager,
+# and q must close the manager in evil emacs and normal state.  Same
+# sandbox contract as test-elate.
+test-elate-manager-viewport: install
+	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/manager-viewport.eld" sh tests/elate/run.sh
 
 # Run static lint checks converted from CLAUDE.md rules
 # (tests/lint.el: parse, checkdoc baseline, dependency resolution,

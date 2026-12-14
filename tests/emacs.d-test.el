@@ -477,6 +477,314 @@ before the delimiter line; the advice must not pull it forward."
   (should (advice-member-p 'my/agent-shell-goto-last-interaction
                            'agent-shell-goto-last-interaction)))
 
+;;; agent-shell manager 窗口路由
+;; manager 是底部 dedicated 侧窗; 从列表 RET 进会话时, viewport 应替换
+;; "打开 manager 前所在的窗口"(origin), 而不是因 same-window 被 dedicated
+;; 拒绝而随机落点.  origin 记录在 manager 窗口自己的 window-parameter 上:
+;; 每帧的 manager 各记各的, 记录随窗口关闭自然消亡.
+
+(defun my-test-reset-window-params (window)
+  "Clear window parameters the manager routing tests set on WINDOW.
+`set-window-configuration' does not restore parameters of windows that
+survive it (the root window), so fixtures reset them on entry and exit."
+  (set-window-parameter window 'window-side nil)
+  (set-window-parameter window 'my/agent-shell-manager-origin nil)
+  (set-window-dedicated-p window nil))
+
+(ert-deftest my-agent-shell-manager-record-origin-stores-on-manager-window ()
+  "Toggle's show path stores the invoking window on the manager window.
+Detection goes through `agent-shell-manager-mode', not the buffer name,
+so an upstream rename cannot silently disable it."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager-renamed*"))
+        origin manager)
+    (unwind-protect
+        (progn
+          (setq origin (selected-window))
+          (my-test-reset-window-params origin)
+          (setq manager (split-window origin))
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (select-window origin)
+          (my/agent-shell-manager--record-origin
+           (lambda ()
+             ;; 模拟 toggle 的 show 路径: manager buffer 上屏并被选中.
+             (set-window-buffer manager mgr-buf)
+             (select-window manager)))
+          (should (eq (window-parameter manager 'my/agent-shell-manager-origin)
+                      origin)))
+      (set-window-configuration wc)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-record-origin-skips-hide-path ()
+  "Toggle's hide path deletes the origin window; nothing is recorded."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        origin manager)
+    (unwind-protect
+        (progn
+          (setq origin (selected-window))
+          (my-test-reset-window-params origin)
+          (setq manager (split-window origin))
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (set-window-buffer manager mgr-buf)
+          (select-window manager)
+          (my/agent-shell-manager--record-origin
+           (lambda () (delete-window manager)))
+          ;; 隐藏后选中的窗口不是 manager, 不应在它身上留下记录.
+          (should-not (window-parameter (selected-window)
+                                        'my/agent-shell-manager-origin)))
+      (set-window-configuration wc)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-target-window-prefers-recorded-origin ()
+  "The origin recorded on the manager window wins over window order."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        w1 w2 manager)
+    (unwind-protect
+        (progn
+          (setq w1 (selected-window))
+          (my-test-reset-window-params w1)
+          (setq w2 (split-window w1)
+                manager (split-window w2))
+          (set-window-parameter manager 'window-side 'bottom)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (set-window-buffer manager mgr-buf)
+          (set-window-parameter manager 'my/agent-shell-manager-origin w2)
+          (select-window manager)
+          ;; window-list 顺序里 w1 在前; 记录的 origin w2 必须胜出.
+          (should (eq (my/agent-shell-manager--target-window) w2)))
+      (set-window-configuration wc)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-target-window-rejects-dedicated-origin ()
+  "A dedicated origin is refused by `display-buffer-same-window'; fall back."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        w1 w2 manager)
+    (unwind-protect
+        (progn
+          (setq w1 (selected-window))
+          (my-test-reset-window-params w1)
+          (setq w2 (split-window w1)
+                manager (split-window w2))
+          (set-window-parameter manager 'window-side 'bottom)
+          (set-window-dedicated-p w2 t)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (set-window-buffer manager mgr-buf)
+          (set-window-parameter manager 'my/agent-shell-manager-origin w2)
+          (select-window manager)
+          (should (eq (my/agent-shell-manager--target-window) w1)))
+      (set-window-configuration wc)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-target-window-rejects-minibuffer-origin ()
+  "A minibuffer origin (e.g. from `M-: toggle') must fall back."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        w1 manager)
+    (unwind-protect
+        (progn
+          (setq w1 (selected-window))
+          (my-test-reset-window-params w1)
+          (setq manager (split-window w1))
+          (set-window-parameter manager 'window-side 'bottom)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (set-window-buffer manager mgr-buf)
+          (set-window-parameter manager 'my/agent-shell-manager-origin
+                                (minibuffer-window))
+          (select-window manager)
+          (let ((target (my/agent-shell-manager--target-window)))
+            (should (eq target w1))
+            (should-not (window-minibuffer-p target))))
+      (set-window-configuration wc)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-target-window-rejects-side-origin ()
+  "A stale origin that became a side window must fall back."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        w1 w2 manager)
+    (unwind-protect
+        (progn
+          (setq w1 (selected-window))
+          (my-test-reset-window-params w1)
+          (setq w2 (split-window w1)
+                manager (split-window w2))
+          (set-window-parameter manager 'window-side 'bottom)
+          (set-window-parameter w2 'window-side 'right)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (set-window-buffer manager mgr-buf)
+          (set-window-parameter manager 'my/agent-shell-manager-origin w2)
+          (select-window manager)
+          (should (eq (my/agent-shell-manager--target-window) w1)))
+      (set-window-configuration wc)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-target-window-fallback-skips-unusable ()
+  "The fallback scan skips side and dedicated windows too."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        w1 w2 manager)
+    (unwind-protect
+        (progn
+          (setq w1 (selected-window))
+          (my-test-reset-window-params w1)
+          (setq w2 (split-window w1)
+                manager (split-window w2))
+          (set-window-parameter manager 'window-side 'bottom)
+          (set-window-dedicated-p w1 t)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (set-window-buffer manager mgr-buf)
+          (select-window manager)
+          ;; 无 origin 记录; w1 dedicated 须跳过, 落到 w2.
+          (should (eq (my/agent-shell-manager--target-window) w2)))
+      (set-window-configuration wc)
+      (my-test-reset-window-params w1)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-target-window-nil-without-candidates ()
+  "No usable non-side window means nil; the caller keeps old behaviour."
+  (let ((wc (current-window-configuration))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        w1 manager)
+    (unwind-protect
+        (progn
+          (setq w1 (selected-window))
+          (my-test-reset-window-params w1)
+          (setq manager (split-window w1))
+          (set-window-parameter w1 'window-side 'top)
+          (set-window-parameter manager 'window-side 'bottom)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode))
+          (set-window-buffer manager mgr-buf)
+          (select-window manager)
+          (should-not (my/agent-shell-manager--target-window)))
+      (set-window-configuration wc)
+      (my-test-reset-window-params w1)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-goto-viewport-selects-target-first ()
+  "The viewport branch selects the target before display and hides after.
+`display-buffer-same-window' lands in the selected window; selecting the
+manager's dedicated side window instead would push the viewport into a
+fallback window."
+  (let ((wc (current-window-configuration))
+        (shell (generate-new-buffer " *test-shell*"))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        origin manager seen hide-called)
+    (unwind-protect
+        (progn
+          (setq origin (selected-window))
+          (my-test-reset-window-params origin)
+          (setq manager (split-window origin))
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          (set-window-parameter manager 'window-side 'bottom)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode)
+            ;; `tabulated-list-get-id' 是 define-inline: 字节编译路径里被
+            ;; 内联成 point 处的 `tabulated-list-id' 文本属性读取, cl-letf
+            ;; 换不掉; 用真实机制喂行数据, 解释/编译两条路径行为一致.
+            (insert "row")
+            (put-text-property 1 4 'tabulated-list-id shell)
+            (goto-char 1))
+          (set-window-buffer manager mgr-buf)
+          (set-window-parameter manager 'my/agent-shell-manager-origin origin)
+          (select-window manager)
+          (let ((agent-shell-prefer-viewport-interaction t))
+            (cl-letf (((symbol-function 'my/agent-shell-goto-viewport)
+                       (lambda (_buffer) (setq seen (selected-window))))
+                      ((symbol-function 'agent-shell-manager--hide-window)
+                       (lambda () (setq hide-called t))))
+              ;; 真实调用发生在 manager buffer 内; point 决定当前行.
+              (with-current-buffer mgr-buf
+                (my/agent-shell-manager-goto-viewport
+                 (lambda (&rest _args) (ert-fail "orig must not run")))))
+            (should (eq seen origin))
+            (should hide-called)))
+      (set-window-configuration wc)
+      (kill-buffer shell)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-goto-viewport-applies-orig-otherwise ()
+  "Non-shell rows and a disabled preference pass through to upstream."
+  (let ((wc (current-window-configuration))
+        (shell (generate-new-buffer " *test-shell*"))
+        (plain (generate-new-buffer " *test-plain*"))
+        (mgr-buf (generate-new-buffer " *test-manager*"))
+        root manager orig-ran)
+    (unwind-protect
+        (progn
+          (setq root (selected-window))
+          (my-test-reset-window-params root)
+          (setq manager (split-window root))
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          (set-window-parameter manager 'window-side 'bottom)
+          (with-current-buffer mgr-buf
+            (setq major-mode 'agent-shell-manager-mode)
+            ;; 同 selects-target-first: 用文本属性喂行 ID (define-inline).
+            (insert "row")
+            (goto-char 1))
+          (set-window-buffer manager mgr-buf)
+          (select-window manager)
+          (cl-letf (((symbol-function 'agent-shell-manager--hide-window)
+                     (lambda () (ert-fail "hide must not run")))
+                    ((symbol-function 'my/agent-shell-goto-viewport)
+                     (lambda (_buffer) (ert-fail "viewport must not run"))))
+            ;; 非 shell buffer 行: 透传.
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (with-current-buffer mgr-buf
+                (put-text-property 1 4 'tabulated-list-id plain)
+                (setq orig-ran
+                      (my/agent-shell-manager-goto-viewport
+                       (lambda (&rest _args) 'orig-result))))
+              (should (eq orig-ran 'orig-result)))
+            ;; 偏好关闭: shell buffer 也透传.
+            (let ((agent-shell-prefer-viewport-interaction nil))
+              (with-current-buffer mgr-buf
+                (put-text-property 1 4 'tabulated-list-id shell)
+                (setq orig-ran
+                      (my/agent-shell-manager-goto-viewport
+                       (lambda (&rest _args) 'orig-result2))))
+              (should (eq orig-ran 'orig-result2)))))
+      (set-window-configuration wc)
+      (kill-buffer shell)
+      (kill-buffer plain)
+      (kill-buffer mgr-buf))))
+
+(ert-deftest my-agent-shell-manager-config-and-advices-installed ()
+  "Loading agent-shell wires the routing advices and transient config."
+  (require 'agent-shell)
+  (require 'agent-shell-manager)
+  (should (advice-member-p 'my/agent-shell-manager--record-origin
+                           'agent-shell-manager-toggle))
+  (should (advice-member-p 'my/agent-shell-manager-goto-viewport
+                           'agent-shell-manager-goto))
+  (should (eq agent-shell-manager-transient t))
+  (should (eq agent-shell-manager-side 'bottom)))
+
+(ert-deftest my-agent-shell-manager-evil-normal-q-quits-window ()
+  "In evil normal state q closes the manager window.
+evil binds q to `evil-record-macro', shadowing the major-mode map's
+`quit-window'; the config restores it via the normal aux keymap."
+  (require 'agent-shell)
+  (require 'agent-shell-manager)
+  (with-temp-buffer
+    ;; mode body 会挂 2s 刷新 timer; kill-buffer-hook 在 with-temp-buffer
+    ;; 结束时取消它, 不会泄漏到后续测试.
+    (agent-shell-manager-mode)
+    (unless evil-local-mode
+      (evil-local-mode 1))
+    (evil-normal-state)
+    (should (eq (key-binding (kbd "q")) #'quit-window))))
+
 ;;; agent-shell-permission-transient viewport 支持
 
 (ert-deftest my-agent-shell-permission-transient-viewport-window-gates ()

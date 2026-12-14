@@ -15,6 +15,11 @@ SCENARIO=${SCENARIO:-$REPO/tests/elate/interactive.eld}
 ELATE=${ELATE:-elate}
 ELPA_DIR=${ELPA_DIR:-$REPO/elpa}
 TIMEOUT=${ELATE_TIMEOUT:-300}
+# Cold boots of the full-config harness can exceed elate's fixed 30s
+# agent-startup window (it copies elpa into the sandbox during init);
+# one retry lands on a warm page cache.  A run that passes on retry is
+# reported FLAKY and still exits 0.
+RETRIES=${ELATE_RETRIES:-1}
 
 MARK=
 OUT=
@@ -52,7 +57,7 @@ mkdir -p "$ELATE_HOME/tmp" || exit 1
 TMPDIR="$ELATE_HOME/tmp"
 export ELATE_HOME ELPA_DIR TMPDIR
 
-timeout --kill-after=5 "$TIMEOUT" "$ELATE" --json run "$SCENARIO" >"$OUT" 2>&1
+timeout --kill-after=5 "$TIMEOUT" "$ELATE" --json run --retries "$RETRIES" "$SCENARIO" >"$OUT" 2>&1
 status=$?
 cat "$OUT"
 
