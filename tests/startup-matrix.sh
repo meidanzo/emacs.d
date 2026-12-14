@@ -15,6 +15,8 @@
 #
 # GUI modes need an X-capable Emacs and Xvfb.  They are skipped when either
 # is absent, unless MATRIX_REQUIRE_GUI=1 (local force; CI's Emacs has no X).
+# A skipped mode is reported as "unverified" at the end, so a green run
+# never looks like every startup branch was exercised.
 #
 # Usage: sh tests/startup-matrix.sh
 # Entry: make test-matrix
@@ -41,6 +43,10 @@ XVFB_PID=
 DISPLAY_N=
 MATRIX_DISPLAY=
 GUI=0
+# The three modes that only run when GUI=1.  Named here so the summary can
+# report them as unverified instead of letting "N checks passed" imply they
+# ran.
+GUI_MODES="gui-direct daemon-gui-client daemon-gui-client-late"
 CLEANED=
 FAILURES=0
 CHECKS=0
@@ -586,6 +592,10 @@ if [ "$GUI" = 1 ]; then
 fi
 
 check_elpa_untouched
+
+if [ "$GUI" = 0 ]; then
+  say "unverified (GUI modes skipped): $GUI_MODES"
+fi
 
 if [ "$FAILURES" -ne 0 ]; then
   say "startup matrix: $FAILURES/$CHECKS checks failed"

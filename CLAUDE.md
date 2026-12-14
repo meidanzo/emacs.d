@@ -79,6 +79,15 @@ init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见该�
 
 - 审查 Emacs 配置时用隔离 daemon（`make test-matrix`）或 elate 验证，
   避免污染用户活会话；需要交互行为（键、minibuffer、transient）时用 elate。
+- `make test-matrix` 里 batch/daemon 通过**不等于**直接启动通过：
+  `daemonp`、`noninteractive`、`display-graphic-p` 分支只在对应模式里才执行。
+  例如 `lisp/init-elpa.el` 的 popup 被 `(not noninteractive)` 挡住，batch 下
+  整段不跑，坏掉的 popup 表单在 batch 里永远不会报错。复审涉及这些分支时，
+  对照矩阵的模式逐个确认（`tests/startup-matrix.sh` 的 `check_mode` 列表）。
+- 无 X 支持或无 Xvfb 时，`gui-direct`、`daemon-gui-client`、
+  `daemon-gui-client-late` 是 SKIP 而非失败，`display-graphic-p=t` 那半分支
+  未被验证；矩阵结尾会打印 `unverified (GUI modes skipped)`。需要真验证时用
+  `MATRIX_REQUIRE_GUI=1 make test-matrix`。
 - 审查完整的 Git diff。
 - 复审输入包含完整 diff、被改文件全文及其 require/加载链（含 elpa 包源码），
   不能只给 diff。
