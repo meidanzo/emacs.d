@@ -48,6 +48,73 @@
 
 ;;; Code:
 
+;; 字节编译期声明: 下列变量由 AUCTeX/RefTeX/CDLaTeX/preview/evil-tex 等
+;; 包在运行时定义 (defcustom/defvar), 本文件的 setq 全部在 (my-ensure ...)
+;; 之后执行, 时机安全; 这里声明只为消除编译期 free variable 警告, 不改变
+;; 加载顺序. 包升级增删变量后这里会重新出现编译警告, 便于跟进.
+(defvar TeX-auto-save)
+(defvar TeX-auto-untabify)
+(defvar TeX-command-default)
+(defvar TeX-command-extra-options)
+(defvar TeX-DVI-via-PDFTeX)
+(defvar TeX-file-extensions)
+(defvar TeX-file-line-error)
+(defvar TeX-fold-env-spec-list)
+(defvar TeX-fold-macro-spec-list)
+(defvar TeX-fold-type-list)
+(defvar TeX-mode-map)
+(defvar TeX-output-dir)
+(defvar TeX-parse-self)
+(defvar TeX-PDF-mode)
+(defvar TeX-save-query)
+(defvar TeX-show-compilation)
+(defvar TeX-source-correlate-method)
+(defvar TeX-source-correlate-start-server)
+(defvar TeX-view-program-list)
+(defvar TeX-view-program-selection)
+(defvar tex--prettify-symbols-alist)
+(defvar LaTeX-fold-env-spec-list)
+(defvar LaTeX-font-list)
+(defvar LaTeX-mode-map)
+(defvar auctex-cont-latexmk-command)
+(defvar auctex-cont-latexmk-mode)
+(defvar cdlatex-command-alist)
+(defvar cdlatex-env-alist)
+(defvar cdlatex-math-modify-alist)
+(defvar cdlatex-math-symbol-alist)
+(defvar cdlatex-paired-parens)
+(defvar evil-tex-toggle-map)
+(defvar font-latex-match-reference-keywords)
+(defvar preview-auto-interval)
+(defvar preview-default-option-list)
+(defvar preview-LaTeX-command-replacements)
+(defvar preview-leave-open-previews-visible)
+(defvar preview-locating-previews-message)
+(defvar preview-pdf-color-adjust-method)
+(defvar preview-preserve-counters)
+(defvar preview-protect-point)
+(defvar reftex-enable-partial-scans)
+(defvar reftex-insert-label-flags)
+(defvar reftex-label-alist)
+(defvar reftex-label-menu-flags)
+(defvar reftex-plug-into-AUCTeX)
+(defvar reftex-ref-macro-prompt)
+(defvar reftex-ref-style-default-list)
+(defvar reftex-save-parse-info)
+(defvar reftex-toc-follow-mode)
+(defvar reftex-trust-label-prefix)
+(defvar reftex-use-multiple-selection-buffers)
+
+;; 包内函数在运行时经 (my-ensure ...) 加载; declare-function 仅供编译器检查.
+(declare-function TeX-revert-document-buffer "tex")
+(declare-function cdlatex-tab "cdlatex")
+(declare-function preview-auto-conditionally-enable "preview-auto")
+(declare-function evil-tex--overlay-replace "evil-tex")
+(declare-function evil-tex-inner-delim "evil-tex")
+(declare-function evil-tex-a-delim "evil-tex")
+(declare-function TeX-fold-buffer "tex-fold")
+(declare-function TeX-source-correlate-mode "tex")
+
 (defun my-auctex-setup ()
   "AUCTeX 配置."
   (my-ensure 'tex)
@@ -100,8 +167,9 @@
     (my-ensure 'amsreftex))
 
   ;; 启用 RefTeX, 并集成到 AucTeX 中, 在 LaTeX 模式中自动启用 RefTeX
-  (setq reftex-parse-all t
-        reftex-enable-partial-scans t             ;; RefTeX 只扫描正在编辑的部分(或最近修改的部分),提高性能
+  ;; reftex-parse-all 是 RefTeX 的命令(手动整篇解析), 不是选项变量;
+  ;; 旧的 setq 只是设置一个无人读取的全局变量, 已删除.
+  (setq reftex-enable-partial-scans t             ;; RefTeX 只扫描正在编辑的部分(或最近修改的部分),提高性能
         reftex-save-parse-info t
         reftex-use-multiple-selection-buffers t
         reftex-plug-into-AUCTeX t                 ;; 让 RefTeX 与 AUCTeX 配合更紧密, 这是关键配置
@@ -463,7 +531,7 @@
           (?} ("\\supset" "\\succ" "\\supseteq")))))
 
 (defun my-evil-tex-incre-delim-size ()
-  "Cycle through delimiter sizes from small to large: normal size ->\big->\Big->\bigg->\Bigg."
+  "Cycle delimiter sizes small to large: normal ->\\big->\\Big->\\bigg->\\Bigg."
   (interactive)
   (let* ((case-fold-search nil)
 	   (outer (evil-tex-a-delim)) (inner (evil-tex-inner-delim))
@@ -503,7 +571,7 @@
 	  (delete-overlay left-over) (delete-overlay right-over)))))
 
 (defun my-evil-tex-decre-delim-size ()
-  "Cycle through delimiter sizes from large to small : \Bigg->\bigg->\Big->\big-> normal size."
+  "Cycle delimiter sizes large to small: \\Bigg->\\bigg->\\Big->\\big-> normal."
   (interactive)
   (let* ((case-fold-search nil)
 	   (outer (evil-tex-a-delim)) (inner (evil-tex-inner-delim))
@@ -544,7 +612,7 @@
 	  (delete-overlay left-over) (delete-overlay right-over)))))
 
 (defun my-evil-tex-toggle-delim-type ()
-  "Cycle through (), [] and {}, while keeping \big, \Big, etc."
+  "Cycle through (), [] and {}, while keeping \\big, \\Big, etc."
   (interactive)
   (let* ((case-fold-search nil)
 	   (outer (evil-tex-a-delim)) (inner (evil-tex-inner-delim))
@@ -607,7 +675,7 @@
   (cond
    ;; 1. 如果正在 snippet field 中，优先跳转
    ((and (bound-and-true-p yas-minor-mode)
-         (yas--snippets-at-point))
+         (yas-active-snippets))
     (yas-next-field-or-maybe-expand))
 
    ;; 2. 尝试展开 yasnippet（不要预判）

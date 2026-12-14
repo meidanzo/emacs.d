@@ -158,7 +158,13 @@ make_sandbox() {
   [ -f "$SANDBOX/early-init.el" ] || fail "early-init.el missing from sandbox"
   [ -d "$ELPA_DIR" ] || fail "elpa missing: $ELPA_DIR (run make install first)"
   cp -a "$ELPA_DIR" "$SANDBOX/elpa" || fail "copy elpa"
-  rm -f "$SANDBOX/elpa/package-quickstart.el"
+  # With `--init-directory $SANDBOX' (direct/daemon) or `-l $SANDBOX/init.el'
+  # (batch, which sets `user-emacs-directory' from the init file), the
+  # quickstart file lives in $SANDBOX itself, not in elpa/.  Remove both
+  # the source and the compiled file so every mode starts with the
+  # per-package activation path; each mode also removes them right before
+  # it runs, since the previous mode's init may have recreated them.
+  rm -f "$SANDBOX/package-quickstart.el" "$SANDBOX/package-quickstart.elc"
 
   # Load the real early-init after pointing package-user-dir at the copied
   # elpa, and stop package installation from reaching the network.
@@ -366,6 +372,9 @@ run_direct() { # MODE GUI-P
   _runner=$TMP/runner-$_mode.el
   _shell=$TMP/run-$_mode.sh
   write_runner "$_runner" "$_mode" 1 1 0
+  # A previous mode's init recreated the quickstart file (see make_sandbox);
+  # drop it again so this mode really exercises per-package activation.
+  rm -f "$SANDBOX/package-quickstart.el" "$SANDBOX/package-quickstart.elc"
   if [ "$_gui" = 1 ]; then
     cat > "$_shell" <<EOF
 #!/bin/sh
@@ -393,6 +402,9 @@ start_daemon() { # PRELOAD
   DAEMON_SEQ=$((DAEMON_SEQ + 1))
   DAEMON_NAME="startup-matrix-$$-$DAEMON_SEQ"
   _log=$TMP/logs/daemon-start-$DAEMON_SEQ.log
+  # See run_direct: drop the quickstart file so the daemon starts with
+  # per-package activation.
+  rm -f "$SANDBOX/package-quickstart.el" "$SANDBOX/package-quickstart.elc"
   if [ "$GUI" = 1 ]; then
     env MATRIX_DAEMON_ENV="daemon-$DAEMON_SEQ" DISPLAY="$MATRIX_DISPLAY" \
       "$EMACS" --init-directory "$SANDBOX" \

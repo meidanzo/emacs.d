@@ -23,14 +23,23 @@
   ;; - You can use the new `package-quickstart' so activation of packages
   ;;   does not need to pay attention to `package-load-list' or
   ;;   `package-user-dir' any more.
-  ;; "package-quickstart.el" converts path in `load-path' into
-  ;; os dependent path, make it impossible to share same emacs.d between
-  ;; Windows and Cygwin.
-  (unless (or my-win64-p my-cygwin-p)
-    ;; you need run `M-x package-quickstart-refresh' at least once
-    ;; to generate file "package-quickstart.el'.
-    ;; It contains the `autoload' statements for all packages.
-    (setq package-quickstart t))
+  ;; `package-quickstart' is NOT enabled here.  Emacs 30's
+  ;; `package-install' refreshes the quickstart file after EVERY install
+  ;; (`package--quickstart-maybe-refresh'); each refresh calls
+  ;; `package-initialize' again and re-byte-compiles the whole ~700KB
+  ;; quickstart file, so enabling it during the bulk install below cost
+  ;; ~5s per package and spammed \"Unnecessary call to
+  ;; `package-initialize' in init file\" warnings in daemon sessions,
+  ;; where `after-init-time' is still nil while init loads.  See
+  ;; `my-package-quickstart-ensure' at the bottom of this file, which
+  ;; enables it once, after all installs.  The quickstart file embeds os
+  ;; dependent `load-path' strings, so the flag must stay off on
+  ;; Windows/Cygwin, where the same emacs.d is shared between systems.
+  ;; (Emacs still *loads* an existing quickstart file at startup
+  ;; regardless of this flag; the guard only stops Windows/Cygwin from
+  ;; generating or refreshing it, so a file refreshed on Linux is still
+  ;; seen by the other OS -- a known upstream caveat, not something this
+  ;; guard can prevent.)
 
   ;; esup need call `package-initialize'
   ;; @see https://github.com/jschaf/esup/issues/84
@@ -295,6 +304,45 @@ retry a couple of times before giving up (see `my-package-partial-dir-p')."
 ;; below; remove such leftovers first so this run can heal them.
 (my-package-clean-partials)
 
+(defvar my-package-quickstart-ensured nil
+  "Non-nil after `my-package-quickstart-ensure' ran once this session.")
+
+(defun my-package-quickstart-ensure ()
+  "Enable `package-quickstart' and create the quickstart file if missing.
+Run once per session, after every `require-package' in this file:
+while packages are still being installed the flag stays nil, which
+downgrades `package--quickstart-maybe-refresh' from a full
+`package-quickstart-refresh' (rebuild + byte-compile of the whole
+file, plus a second `package-initialize') to just deleting the
+stale file -- the big install loop thus no longer pays O(packages)
+quickstart rebuilds.  Newly installed packages stay usable in the
+meantime because `package-unpack' activates them directly, before
+byte-compilation.
+
+When this runs, a missing compiled file means the last refresh was
+interrupted (or this session installed something and deleted the
+files), so refresh once to (re)create both the source and the
+compiled file; startup activation loads the .elc first, so a
+leftover source-only file would silently fall back to loading the
+~700KB source at every startup.  A present .elc means the file is
+usable and nothing was installed, so do nothing.
+
+`my-package-quickstart-ensured' is set only after a successful
+refresh, so a failing refresh (e.g. a broken package directory
+aborts `package-quickstart-refresh') is retried by the next session
+instead of being masked by a stuck one-shot flag.
+
+The call site schedules this via `after-init-hook' in interactive
+and daemon sessions (startup.el sets `after-init-time' before
+running that hook, so the refresh cannot trigger the
+reinitialization warning) and calls it inline in batch sessions,
+where `after-init-time' is already set when `-l' files load."
+  (unless (or my-win64-p my-cygwin-p my-package-quickstart-ensured)
+    (setq package-quickstart t)
+    (unless (file-exists-p (concat package-quickstart-file "c"))
+      (package-quickstart-refresh))
+    (setq my-package-quickstart-ensured t)))
+
 ;;------------------------------------------------------------------------------
 ;; Fire up package.el and ensure the following packages are installed.
 ;;------------------------------------------------------------------------------
@@ -512,6 +560,15 @@ retry a couple of times before giving up (see `my-package-partial-dir-p')."
 
 ;; kill buffer without my confirmation
 (setq kill-buffer-query-functions (delq 'process-kill-buffer-query-function kill-buffer-query-functions))
+
+;; All `require-package' calls above have run: turn the quickstart
+;; flag on and (re)create the quickstart file once if needed (see
+;; `my-package-quickstart-ensure').  Batch sessions call it inline;
+;; interactive and daemon sessions defer to `after-init-hook', which
+;; runs after `after-init-time' is set.
+(if noninteractive
+    (my-package-quickstart-ensure)
+  (add-hook 'after-init-hook #'my-package-quickstart-ensure))
 
 (provide 'init-elpa)
 ;;; init-elpa.el ends here

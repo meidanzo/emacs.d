@@ -5,6 +5,5 @@ init-company\.el:.*‘company-auto-commit-chars’
 init-company\.el:.*‘company-show-numbers’
 init-company\.el:.*‘company-auto-complete’
 init-company\.el:.*‘ispell-look-p’
-init-LaTeX-mode\.el:.*‘yas--snippets-at-point’
 init-git\.el:.*‘git-gutter:clear’
 init-git\.el:.*‘git-gutter:toggle’

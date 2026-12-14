@@ -10,6 +10,73 @@
 ;; 运行时 evil 已由 init-evil 加载, 此处 require 为空操作.
 (eval-and-compile (require 'evil))
 
+;; 字节编译期声明: agent-shell 全家桶运行时按需加载, 编译期符号不可见.
+;; declare-function/defvar 只让编译器认识符号, 不改变加载时机; 包升级
+;; 改名后这里会重新变成编译警告, 便于跟进. 与下方分散的同名声明互不重复.
+(declare-function agent-shell-cwd "agent-shell-project")
+(declare-function agent-shell-cycle-session-mode "agent-shell")
+(declare-function agent-shell-default-agent-config-makers "agent-shell")
+(declare-function agent-shell-help-menu "agent-shell")
+(declare-function agent-shell-interrupt "agent-shell")
+(declare-function agent-shell--make-acp-client "agent-shell")
+(declare-function agent-shell-make-environment-variables "agent-shell")
+(declare-function agent-shell-next-item "agent-shell")
+(declare-function agent-shell-other-buffer "agent-shell")
+(declare-function agent-shell-quote-region "agent-shell")
+(declare-function agent-shell-set-session-config-option "agent-shell")
+(declare-function agent-shell-set-session-mode "agent-shell")
+(declare-function agent-shell-set-session-model "agent-shell")
+(declare-function agent-shell-set-session-thought-level "agent-shell")
+(declare-function agent-shell-anthropic-make-authentication "agent-shell-anthropic")
+(declare-function agent-shell-openai-make-authentication "agent-shell-openai")
+(declare-function agent-shell-opencode-make-authentication "agent-shell-opencode")
+(declare-function agent-shell-markdown-image-scale-increase "agent-shell-markdown")
+(declare-function agent-shell-markdown-image-scale-decrease "agent-shell-markdown")
+(declare-function agent-shell-manager--hide-window "agent-shell-manager")
+(declare-function agent-shell-dashboard-excerpt-tail "agent-shell-dashboard")
+(declare-function agent-shell-dashboard--buffer-at-point "agent-shell-dashboard")
+(declare-function agent-shell-dashboard--install-hooks "agent-shell-dashboard")
+(declare-function agent-shell-attention-notify-default "agent-shell-attention")
+(declare-function agent-shell-attention-render-active "agent-shell-attention")
+(declare-function agent-shell-resume-session "agent-shell")
+(declare-function agent-recall--file-patterns "agent-recall")
+(declare-function agent-shell-viewport-reply "agent-shell-viewport")
+(declare-function agent-shell-viewport-quote-reply "agent-shell-viewport")
+(declare-function agent-shell-viewport-next-item "agent-shell-viewport")
+(declare-function agent-shell-viewport-interrupt "agent-shell-viewport")
+(declare-function agent-shell-viewport-help-menu "agent-shell-viewport")
+(declare-function agent-shell-viewport-compose-send "agent-shell-viewport")
+(declare-function agent-shell-viewport-compose-cancel "agent-shell-viewport")
+(declare-function agent-shell-viewport-compose-help-menu "agent-shell-viewport")
+(declare-function agent-shell-viewport-compose-peek-last "agent-shell-viewport")
+(declare-function agent-shell-viewport-cycle-session-mode "agent-shell-viewport")
+(declare-function agent-shell-viewport-set-session-mode "agent-shell-viewport")
+(declare-function agent-shell-viewport-set-session-model "agent-shell-viewport")
+(declare-function agent-shell-viewport-set-session-thought-level "agent-shell-viewport")
+
+(defvar acp-logging-enabled)
+(defvar agent-shell-mode-map)
+(defvar agent-shell-agent-configs)
+(defvar agent-shell-anthropic-authentication)
+(defvar agent-shell-anthropic-claude-environment)
+(defvar agent-shell-command-completion-enabled)
+(defvar agent-shell-dot-subdir-function)
+(defvar agent-shell-file-completion-enabled)
+(defvar agent-shell-markdown-table-use-unicode-borders)
+(defvar agent-shell-omp-acp-command)
+(defvar agent-shell-openai-authentication)
+(defvar agent-shell-openai-codex-environment)
+(defvar agent-shell-opencode-acp-command)
+(defvar agent-shell-opencode-authentication)
+(defvar agent-shell-opencode-default-model-id)
+(defvar agent-shell-prefer-viewport-interaction)
+(defvar agent-shell-session-restore-verbosity)
+(defvar agent-shell-session-strategy)
+(defvar agent-shell-show-usage-at-turn-end)
+(defvar agent-shell-viewport-edit-mode-map)
+(defvar agent-shell-viewport-view-mode-map)
+(defvar agent-shell-dashboard-recent-sessions-count)
+
 (defun my-gptel-mode-setup ()
   "Setup of gptel."
   ;; Auto-scroll responses.
@@ -113,27 +180,53 @@
 (setq auth-sources
       '("~/.authinfo.gpg"))
 
+;; gptel: LiteLLM backend.  Helper defuns sit at top level so the byte
+;; compiler records them; only the wiring needs gptel loaded.
+(defvar my-litellm-key-cache nil)
+
+(defun my-litellm-key ()
+  "Read the LiteLLM master key through systemd-creds."
+  (or my-litellm-key-cache
+      (let ((key (string-trim
+                  (shell-command-to-string
+                   (expand-file-name "~/.local/bin/litellm-master-key")))))
+        (unless (string-empty-p key)
+          (setq my-litellm-key-cache key)))))
+
+(defun my-litellm-models ()
+  "Read the tested OpenAI-compatible model aliases."
+  (let ((file (expand-file-name "~/.config/litellm/gptel-models.txt")))
+    (when (file-readable-p file)
+      (with-temp-buffer
+        (insert-file-contents file)
+        (mapcar #'intern
+                (split-string (buffer-string) "\n" t))))))
+
+;; Context7 MCP: 通过 mcp.el 为 gptel 提供文档查询工具. 密钥由
+;; ~/.local/bin/context7-api-key 从 systemd-creds 解密, 不写入本仓库.
+(defun my/context7-key ()
+  "Read the Context7 API key through systemd-creds."
+  (string-trim
+   (shell-command-to-string
+    (expand-file-name "~/.local/bin/context7-api-key"))))
+
+(defun my-context7-mcp-server ()
+  "Return the Context7 server entry for `mcp-hub-servers`."
+  (when-let* ((key (my/context7-key))
+              ((not (string-empty-p key))))
+    (cons "context7"
+          (list :command (or (executable-find "npx") "npx")
+                :args '("-y" "@upstash/context7-mcp")
+                :env (list :CONTEXT7_API_KEY key)))))
+
+(defun my-gptel-mcp-connect ()
+  "Connect gptel to the Context7 MCP server."
+  (when (and (fboundp 'gptel-mcp-connect)
+             (locate-library "mcp-hub")
+             (my-context7-mcp-server))
+    (gptel-mcp-connect '("context7"))))
+
 (with-eval-after-load 'gptel
-  (defvar my-litellm-key-cache nil)
-
-  (defun my-litellm-key ()
-    "Read the LiteLLM master key through systemd-creds."
-    (or my-litellm-key-cache
-        (let ((key (string-trim
-                    (shell-command-to-string
-                     (expand-file-name "~/.local/bin/litellm-master-key")))))
-          (unless (string-empty-p key)
-            (setq my-litellm-key-cache key)))))
-
-  (defun my-litellm-models ()
-    "Read the tested OpenAI-compatible model aliases."
-    (let ((file (expand-file-name "~/.config/litellm/gptel-models.txt")))
-      (when (file-readable-p file)
-        (with-temp-buffer
-          (insert-file-contents file)
-          (mapcar #'intern
-                  (split-string (buffer-string) "\n" t))))))
-
   (setq gptel-backend
         (gptel-make-openai "LiteLLM"
           :host "127.0.0.1:4000"
@@ -145,24 +238,7 @@
 
   (setq gptel-model 'ds-deepseek-flash)
 
-  ;; Context7 MCP: 通过 mcp.el 为 gptel 提供文档查询工具. 密钥由
-  ;; ~/.local/bin/context7-api-key 从 systemd-creds 解密, 不写入本仓库.
   (require 'gptel-integrations)
-
-  (defun my/context7-key ()
-    "Read the Context7 API key through systemd-creds."
-    (string-trim
-     (shell-command-to-string
-      (expand-file-name "~/.local/bin/context7-api-key"))))
-
-  (defun my-context7-mcp-server ()
-    "Return the Context7 server entry for `mcp-hub-servers`."
-    (when-let* ((key (my/context7-key))
-                ((not (string-empty-p key))))
-      (cons "context7"
-            (list :command (or (executable-find "npx") "npx")
-                  :args '("-y" "@upstash/context7-mcp")
-                  :env (list :CONTEXT7_API_KEY key)))))
 
   ;; `mcp-hub' 尚未加载, 先声明变量以免字节编译警告.
   (defvar mcp-hub-servers)
@@ -170,13 +246,6 @@
   (with-eval-after-load 'mcp-hub
     (when-let* ((server (my-context7-mcp-server)))
       (add-to-list 'mcp-hub-servers server)))
-
-  (defun my-gptel-mcp-connect ()
-    "Connect gptel to the Context7 MCP server."
-    (when (and (fboundp 'gptel-mcp-connect)
-               (locate-library "mcp-hub")
-               (my-context7-mcp-server))
-      (gptel-mcp-connect '("context7"))))
 
   (add-hook 'gptel-mode-hook #'my-gptel-mcp-connect))
 
@@ -502,14 +571,14 @@ viewport behaves exactly as it would without this configuration."
 ;;; agent-shell dot 文件位置: 按项目名放到 ~/.cache/agent-shell/ 下
 ;; (如 ~/proj/foo 里 → ~/.cache/agent-shell/foo/screenshots), 替代默认的
 ;; <项目>/.agent-shell/, 避免把截图/转录等数据写进项目目录.
+(defun my/agent-shell-dot-subdir (subdir)
+  "Return ~/.cache/agent-shell/<project>/SUBDIR for agent-shell data."
+  (expand-file-name
+   (file-name-concat "~/.cache/agent-shell"
+                     (file-name-nondirectory
+                      (directory-file-name (agent-shell-cwd)))
+                     subdir)))
 (with-eval-after-load 'agent-shell
-  (defun my/agent-shell-dot-subdir (subdir)
-    "Return ~/.cache/agent-shell/<project>/SUBDIR for agent-shell data."
-    (expand-file-name
-     (file-name-concat "~/.cache/agent-shell"
-                       (file-name-nondirectory
-                        (directory-file-name (agent-shell-cwd)))
-                       subdir)))
   (setq agent-shell-dot-subdir-function #'my/agent-shell-dot-subdir))
 
 ;; reply 快捷键在 agent-shell 加载前绑定, 声明命令以免 byte-compile 警告.
@@ -633,6 +702,12 @@ viewport behaves exactly as it would without this configuration."
   ;; 直接执行此路径 (不经过 shell), eat 后端的 `eat-exec' 同样不展开 `~'.
   (setq claude-code-ide-cli-path (expand-file-name "~/.local/bin/ltclaude"))
   (setq claude-code-ide-use-side-window nil)
+  (setq claude-code-ide-terminal-backend 'vterm)
+  ;; vterm 渲染优化
+  ;; Enable/disable vterm anti-flicker optimization (enabled by default)
+  (setq claude-code-ide-vterm-anti-flicker t)
+  ;; Adjust the render delay for batching updates (default is 0.005 seconds)
+  (setq claude-code-ide-vterm-render-delay 0.01)  ; Increase for smoother but less responsive
   ;; Claude CLI 调试模式
   (setq claude-code-ide-cli-debug t)
   ;; Emacs 调试日志记录
@@ -955,6 +1030,75 @@ none, so `:id' is nil and the dashboard falls back to opening FILE."
                   files)))))
     (sort files (lambda (a b) (> (cdr a) (cdr b))))))
 
+(defun my/agent-shell-dashboard--transcript-dirs ()
+  "Return transcript directories to scan.
+Covers the customized `agent-shell-dot-subdir-function' location
+\(~/.cache/agent-shell/<project>/transcripts) and the legacy
+`<project>/.agent-shell/transcripts' dirs the dashboard discovers.
+The cache-root regexp deliberately admits dot-directories such as
+`.emacs.d' while skipping `.` and `..'."
+  (let* ((cache-root (expand-file-name "~/.cache/agent-shell"))
+         (cache-dirs
+          (when (file-directory-p cache-root)
+            (let (dirs)
+              (dolist (project (directory-files
+                                cache-root t "\\`\\(?:[^.]\\|\\.[^.]\\)" t))
+                (let ((dir (expand-file-name "transcripts/" project)))
+                  (when (file-directory-p dir)
+                    (push dir dirs))))
+              dirs)))
+         (legacy (when (fboundp 'agent-shell-dashboard--transcript-dirs)
+                   (ignore-errors
+                     (agent-shell-dashboard--transcript-dirs)))))
+    (delete-dups (append cache-dirs legacy))))
+
+(defun my/agent-shell-dashboard--recent-sessions ()
+  "Return recent sessions from cache and legacy transcript dirs.
+Newest first, excluding live sessions and duplicate ids.  Entries from
+old org transcripts have no `:id' and are still listed so the
+transcript can be opened with RET."
+  (let ((limit (or agent-shell-dashboard-recent-sessions-count 4))
+        (live (if (fboundp 'agent-shell-dashboard--live-session-ids)
+                  (agent-shell-dashboard--live-session-ids)
+                (make-hash-table :test 'equal)))
+        (seen (make-hash-table :test 'equal))
+        (out '()))
+    (catch 'done
+      (dolist (entry (my/agent-shell-dashboard--transcript-files
+                      (my/agent-shell-dashboard--transcript-dirs)))
+        (let* ((file (car entry))
+               (session (ignore-errors
+                          (if (string-suffix-p ".org" file)
+                              (my/agent-shell-dashboard--parse-org-transcript
+                               file)
+                            (my/agent-shell-dashboard--parse-md-transcript
+                             file))))
+               (id (plist-get session :id)))
+          (when (and session
+                     (or (null id)
+                         (and (not (gethash id live))
+                              (not (gethash id seen)))))
+            ;; 先判上限再 push: limit=0 时直接返回空 (原写法 push 后才判会漏 1 条).
+            (when (>= (length out) limit) (throw 'done nil))
+            (when id (puthash id t seen))
+            (push (plist-put session :time (cdr entry)) out)))))
+    (nreverse out)))
+
+(defun my/agent-shell-dashboard--resume-recent (session)
+  "Resume SESSION, or visit its transcript when it has no session id.
+Sessions with an id resume in their working directory via
+`agent-shell-resume-session'; old org transcripts (no `Session_ID')
+open as a plain file."
+  (let ((id (plist-get session :id))
+        (file (plist-get session :file)))
+    (cond
+     ((and id (not (string-empty-p id)))
+      (let ((default-directory (or (plist-get session :cwd)
+                                   default-directory)))
+        (agent-shell-resume-session id)))
+     (file (find-file-other-window file))
+     (t (user-error "Session has no id to resume")))))
+
 ;; org-transcript 只写 org-id (#+PROPERTY 里没有会话 ID), dashboard
 ;; 无法据此恢复. 在生成头部时补上 agent-shell 的 session id; 只影响之后
 ;; 新建的转录. 同时用 Session_ID 是否存在做幂等保护.
@@ -1002,75 +1146,6 @@ none, so `:id' is nil and the dashboard falls back to opening FILE."
   ;; 永远返回空. 下面自己扫缓存目录 + 旧项目目录, 并分别解析两种格式.
   ;; 新写的 .org 通过 advice 补 `#+PROPERTY: Session_ID' 后即可恢复;
   ;; advice 生效前的旧 .org 没有会话 ID, RET 改为直接打开转录文件.
-
-  (defun my/agent-shell-dashboard--transcript-dirs ()
-    "Return transcript directories to scan.
-Covers the customized `agent-shell-dot-subdir-function' location
-\(~/.cache/agent-shell/<project>/transcripts) and the legacy
-`<project>/.agent-shell/transcripts' dirs the dashboard discovers.
-The cache-root regexp deliberately admits dot-directories such as
-`.emacs.d' while skipping `.` and `..'."
-    (let* ((cache-root (expand-file-name "~/.cache/agent-shell"))
-           (cache-dirs
-            (when (file-directory-p cache-root)
-              (let (dirs)
-                (dolist (project (directory-files
-                                  cache-root t "\\`\\(?:[^.]\\|\\.[^.]\\)" t))
-                  (let ((dir (expand-file-name "transcripts/" project)))
-                    (when (file-directory-p dir)
-                      (push dir dirs))))
-                dirs)))
-           (legacy (when (fboundp 'agent-shell-dashboard--transcript-dirs)
-                     (ignore-errors
-                       (agent-shell-dashboard--transcript-dirs)))))
-      (delete-dups (append cache-dirs legacy))))
-
-  (defun my/agent-shell-dashboard--recent-sessions ()
-    "Return recent sessions from cache and legacy transcript dirs.
-Newest first, excluding live sessions and duplicate ids.  Entries from
-old org transcripts have no `:id' and are still listed so the
-transcript can be opened with RET."
-    (let ((limit (or agent-shell-dashboard-recent-sessions-count 4))
-          (live (if (fboundp 'agent-shell-dashboard--live-session-ids)
-                    (agent-shell-dashboard--live-session-ids)
-                  (make-hash-table :test 'equal)))
-          (seen (make-hash-table :test 'equal))
-          (out '()))
-      (catch 'done
-        (dolist (entry (my/agent-shell-dashboard--transcript-files
-                        (my/agent-shell-dashboard--transcript-dirs)))
-          (let* ((file (car entry))
-                 (session (ignore-errors
-                            (if (string-suffix-p ".org" file)
-                                (my/agent-shell-dashboard--parse-org-transcript
-                                 file)
-                              (my/agent-shell-dashboard--parse-md-transcript
-                               file))))
-                 (id (plist-get session :id)))
-            (when (and session
-                       (or (null id)
-                           (and (not (gethash id live))
-                                (not (gethash id seen)))))
-              ;; 先判上限再 push: limit=0 时直接返回空 (原写法 push 后才判会漏 1 条).
-              (when (>= (length out) limit) (throw 'done nil))
-              (when id (puthash id t seen))
-              (push (plist-put session :time (cdr entry)) out)))))
-      (nreverse out)))
-
-  (defun my/agent-shell-dashboard--resume-recent (session)
-    "Resume SESSION, or visit its transcript when it has no session id.
-Sessions with an id resume in their working directory via
-`agent-shell-resume-session'; old org transcripts (no `Session_ID')
-open as a plain file."
-    (let ((id (plist-get session :id))
-          (file (plist-get session :file)))
-      (cond
-       ((and id (not (string-empty-p id)))
-        (let ((default-directory (or (plist-get session :cwd)
-                                     default-directory)))
-          (agent-shell-resume-session id)))
-       (file (find-file-other-window file))
-       (t (user-error "Session has no id to resume")))))
 
   (setopt agent-shell-dashboard-recent-sessions-function
           #'my/agent-shell-dashboard--recent-sessions

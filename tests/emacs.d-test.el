@@ -863,4 +863,103 @@ on it would signal \"Opening directory\" and abort init."
           (should-not (file-directory-p (expand-file-name "foo-1.0" tmp))))
       (delete-directory tmp t))))
 
+;; --- `my-package-quickstart-ensure' (init-elpa.el) ---
+;; Enabling `package-quickstart' during the bulk install made every
+;; install pay a full `package-quickstart-refresh' (rebuild + byte-compile
+;; + a second `package-initialize' that warns in daemons).  The flag is
+;; now enabled once, after all installs.  These tests pin the one-shot
+;; enable/create-file/no-redundant-refresh behaviour and the .elc repair
+;; (a source-only file means the last refresh was interrupted).
+
+(defun my-package-quickstart-test-write-both ()
+  "Write both quickstart files, mirroring a successful refresh."
+  (write-region "" nil package-quickstart-file)
+  (write-region "" nil (concat package-quickstart-file "c")))
+
+(ert-deftest my-package-quickstart-ensure-creates-missing-file-once ()
+  "A missing compiled quickstart file is created exactly once; flag ends up t."
+  (let* ((tmp (make-temp-file "pkg-qs" t))
+         (package-user-dir tmp)
+         (package-quickstart-file (expand-file-name "package-quickstart.el" tmp))
+         (refreshes 0)
+         (my-win64-p nil)
+         (my-cygwin-p nil)
+         (my-package-quickstart-ensured nil)
+         (package-quickstart nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'package-quickstart-refresh)
+                   (lambda (&rest _)
+                     (setq refreshes (1+ refreshes))
+                     (my-package-quickstart-test-write-both))))
+          (my-package-quickstart-ensure)
+          (should (eq package-quickstart t))
+          (should (= refreshes 1))
+          (should (file-exists-p package-quickstart-file))
+          (should (file-exists-p (concat package-quickstart-file "c")))
+          ;; Idempotent: the second call neither refreshes nor re-creates.
+          (delete-file package-quickstart-file)
+          (delete-file (concat package-quickstart-file "c"))
+          (my-package-quickstart-ensure)
+          (should (= refreshes 1)))
+      (delete-directory tmp t))))
+
+(ert-deftest my-package-quickstart-ensure-noop-when-file-present ()
+  "With the compiled file already present, nothing runs."
+  (let* ((tmp (make-temp-file "pkg-qs" t))
+         (package-user-dir tmp)
+         (package-quickstart-file (expand-file-name "package-quickstart.el" tmp))
+         (my-win64-p nil)
+         (my-cygwin-p nil)
+         (my-package-quickstart-ensured nil)
+         (package-quickstart nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'package-quickstart-refresh)
+                   (lambda (&rest _) (error "must not refresh when file exists"))))
+          (my-package-quickstart-test-write-both)
+          (my-package-quickstart-ensure)
+          (should (eq package-quickstart t))
+          (should (file-exists-p package-quickstart-file)))
+      (delete-directory tmp t))))
+
+(ert-deftest my-package-quickstart-ensure-repairs-source-only-file ()
+  "A source-only file (interrupted refresh) is repaired with a refresh."
+  (let* ((tmp (make-temp-file "pkg-qs" t))
+         (package-user-dir tmp)
+         (package-quickstart-file (expand-file-name "package-quickstart.el" tmp))
+         (refreshes 0)
+         (my-win64-p nil)
+         (my-cygwin-p nil)
+         (my-package-quickstart-ensured nil)
+         (package-quickstart nil))
+    (unwind-protect
+        (cl-letf (((symbol-function 'package-quickstart-refresh)
+                   (lambda (&rest _)
+                     (setq refreshes (1+ refreshes))
+                     (my-package-quickstart-test-write-both))))
+          (write-region "" nil package-quickstart-file)
+          (my-package-quickstart-ensure)
+          (should (= refreshes 1))
+          (should (file-exists-p (concat package-quickstart-file "c")))
+          (should my-package-quickstart-ensured))
+      (delete-directory tmp t))))
+
+(ert-deftest my-package-quickstart-ensure-skipped-on-windows ()
+  "Windows/Cygwin share emacs.d across systems, so quickstart stays off."
+  (let ((tmp (make-temp-file "pkg-qs" t))
+        (package-quickstart nil)
+        (my-package-quickstart-ensured nil)
+        (refreshes 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'package-quickstart-refresh)
+                   (lambda (&rest _) (setq refreshes (1+ refreshes)))))
+          (let ((my-win64-p t) (my-cygwin-p nil))
+            (my-package-quickstart-ensure))
+          (should (eq package-quickstart nil))
+          (should (= refreshes 0))
+          ;; The platform check short-circuits before the one-shot guard
+          ;; is set; that is fine because the platform defconsts never
+          ;; change within a session, so repeated calls stay no-ops.
+          (should-not my-package-quickstart-ensured))
+      (delete-directory tmp t))))
+
 (ert-run-tests-batch-and-exit)
