@@ -559,6 +559,57 @@ before the delimiter line; the advice must not pull it forward."
   (should (advice-member-p 'my/agent-shell-permission-transient-notify
                            'agent-shell-permission-transient--responder)))
 
+;;; 外部 CLI 会话转录导入
+
+(ert-deftest my-agent-shell-transcript-export-command-resolves ()
+  "The export command points at a real script next to app_config."
+  (should (file-exists-p (nth 1 my-agent-shell-transcript-export-command))))
+
+(ert-deftest my-agent-shell-transcript-export-refresh-throttles ()
+  "A second refresh within the throttle window is skipped."
+  (let ((my-agent-shell-transcript-export-last-run (float-time))
+        (runs 0))
+    (cl-letf (((symbol-function 'process-file-shell-command)
+               (lambda (_cmd) (setq runs (1+ runs)) 0)))
+      (my/agent-shell-transcript-export-refresh)
+      (should (= runs 0))
+      ;; force bypasses the throttle
+      (my/agent-shell-transcript-export-refresh 'force)
+      (should (= runs 1))
+      ;; after resetting the timestamp a plain refresh runs again
+      (setq my-agent-shell-transcript-export-last-run 0)
+      (my/agent-shell-transcript-export-refresh)
+      (should (= runs 2)))))
+
+(ert-deftest my-agent-shell-transcript-export-refresh-survives-failure ()
+  "An export failure is reported, never raised into the dashboard scan."
+  (let ((my-agent-shell-transcript-export-last-run 0))
+    (cl-letf (((symbol-function 'process-file-shell-command)
+               (lambda (_cmd) (error "boom"))))
+      (should-not (my/agent-shell-transcript-export-refresh 'force)))))
+
+(ert-deftest my-agent-shell-dashboard-recent-sessions-parses-imports ()
+  "Imported org transcripts (with Source property) parse like native ones."
+  (skip-unless (and (fboundp 'my/agent-shell-dashboard--parse-org-transcript)
+                    (fboundp 'my/agent-shell-dashboard--org-property)))
+  (let ((file (make-temp-file "import-test-" nil ".org")))
+    (unwind-protect
+        (progn
+          (with-temp-file file
+            (insert ":PROPERTIES:\n:ID:       abc\n:END:\n"
+                    "#+TITLE: Transcript: claude 2026-12-15 00:00:00\n"
+                    "#+DATE: 2026-12-15 00:00:00\n"
+                    "#+PROPERTY: Agent claude\n"
+                    "#+PROPERTY: Working_Directory /tmp/proj\n"
+                    "#+PROPERTY: Session_ID ext-123\n"
+                    "#+PROPERTY: Source claude\n"
+                    "\n** User (2026-12-15 00:00:01)\n\nhello\n"))
+          (let ((session (my/agent-shell-dashboard--parse-org-transcript file)))
+            (should (equal (plist-get session :id) "ext-123"))
+            (should (equal (plist-get session :agent) "claude"))
+            (should (equal (plist-get session :cwd) "/tmp/proj"))))
+      (delete-file file))))
+
 ;;; agent-shell dashboard parsers
 
 (defun my-test-with-transcript-file (content fn)

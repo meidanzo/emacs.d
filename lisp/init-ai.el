@@ -1103,9 +1103,11 @@ The cache-root regexp deliberately admits dot-directories such as
 
 (defun my/agent-shell-dashboard--recent-sessions ()
   "Return recent sessions from cache and legacy transcript dirs.
+Refresh external CLI session transcripts first (idempotent), then scan.
 Newest first, excluding live sessions and duplicate ids.  Entries from
 old org transcripts have no `:id' and are still listed so the
 transcript can be opened with RET."
+  (my/agent-shell-transcript-export-refresh)
   (let ((limit (or agent-shell-dashboard-recent-sessions-count 4))
         (live (if (fboundp 'agent-shell-dashboard--live-session-ids)
                   (agent-shell-dashboard--live-session-ids)
@@ -1147,6 +1149,48 @@ open as a plain file."
         (agent-shell-resume-session id)))
      (file (find-file-other-window file))
      (t (user-error "Session has no id to resume")))))
+
+;;; ---------- 4b. 外部 CLI 会话转录导入 (ltclaude/ltcodex/ltomp/ltopencode) ----------
+;; 终端里的四个 LiteLLM wrapper 各自把会话存在原生格式里 (claude/codex 是
+;; jsonl, omp 是 jsonl+sqlite, opencode 是 sqlite).  `agent-transcript-export.py'
+;; (app_config/litellm/) 把它们翻译成 agent-shell org 转录, 写进
+;; ~/.cache/agent-shell/<项目>/transcripts/import-<agent>-<id>.org, 头部带
+;; Session_ID/Agent/Source 属性.  这里在 dashboard 扫描前惰性触发一次导出
+;; (幂等: 无变化零写入), 使外部会话与 agent-shell 自己的会话同列显示, RET
+;; 直接经 `agent-shell-resume-session' 恢复; agent-recall 的 ripgrep 索引
+;; 同样覆盖这些文件.
+(defcustom my-agent-shell-transcript-export-command
+  (list "python3"
+        (expand-file-name
+         "app_config/litellm/agent-transcript-export.py"
+         (or (locate-dominating-file default-directory "app_config")
+             "~/debian_setup/"))
+        "--quiet")
+  "Command refreshing external CLI session transcripts before a scan."
+  :type '(repeat string)
+  :group 'my/agent-shell)
+
+(defvar my-agent-shell-transcript-export-last-run 0
+  "Time of the last export refresh; throttles repeated scans.")
+
+(defun my/agent-shell-transcript-export-refresh (&optional force)
+  "Run `my-agent-shell-transcript-export-command' unless it ran recently.
+FORCE bypasses the throttle.  Returns non-nil when the command ran.
+Failures are reported in the echo area but never block the dashboard."
+  (when (or force
+            (> (float-time)
+               (+ my-agent-shell-transcript-export-last-run 300)))
+    (setq my-agent-shell-transcript-export-last-run (float-time))
+    (let ((default-directory "~/"))
+      (condition-case err
+          (progn
+            (process-file-shell-command
+             (string-join my-agent-shell-transcript-export-command " "))
+            t)
+        (error
+         (message "agent-transcript-export failed: %s"
+                  (error-message-string err))
+         nil)))))
 
 ;; org-transcript 只写 org-id (#+PROPERTY 里没有会话 ID), dashboard
 ;; 无法据此恢复. 在生成头部时补上 agent-shell 的 session id; 只影响之后
