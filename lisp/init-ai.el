@@ -262,6 +262,8 @@
   ;; 修复终端下表格边框折返问题: GUI 用 unicode 边框, 终端用 ASCII.
   (setq agent-shell-markdown-table-use-unicode-borders
         (and (display-graphic-p) t))
+  ;; 避免临时把当前行标成选区带到 viewport Edit
+  (setq agent-shell-context-sources '(files region error))
   ;; 显示成本
   (setopt agent-shell-show-cost-indicator t)
   ;;@ 补全
