@@ -10,6 +10,11 @@
 ;; called interactively.  A plain call renders the buffer without showing
 ;; it, so the keys below would appear to do nothing; the call must go
 ;; through `call-interactively'.
+;;
+;; Toggle: pressing the same keys inside the dashboard must return to
+;; the previous buffer (like , b b), and pressing them again must come
+;; back to the dashboard — in both evil normal (, s d) and emacs
+;; (C-c o d) state.
 
 (:name "agent-shell dashboard keybindings"
  :session (:ui "tty" :size "120x36" :config "init-file"
@@ -54,4 +59,23 @@
   (:wait "idle")
   (:assert (:eval "(and (get-buffer-window \"*agent-shell-dashboard*\")
                         (eq (window-buffer)
-                            (get-buffer \"*agent-shell-dashboard*\")))"))))
+                            (get-buffer \"*agent-shell-dashboard*\")))"))
+
+  (:comment ", s d inside the dashboard toggles back to the previous buffer.")
+  (:wait "idle")
+  (:keys ",sd")
+  (:wait "idle")
+  (:assert (:eval "(eq (current-buffer) (get-buffer \"*elate-dash-comma*\"))"))
+
+  (:comment ", s d again returns to the dashboard.")
+  (:keys ",sd")
+  (:wait "idle")
+  (:assert (:eval "(eq (window-buffer)
+                       (get-buffer \"*agent-shell-dashboard*\"))"))
+
+  (:comment "C-c o d in emacs state also toggles back from the dashboard.")
+  (:eval "(progn (when (fboundp 'evil-emacs-state) (evil-emacs-state)) t)")
+  (:wait "idle")
+  (:keys "C-c o d")
+  (:wait "idle")
+  (:assert (:eval "(eq (current-buffer) (get-buffer \"*elate-dash-comma*\"))"))))

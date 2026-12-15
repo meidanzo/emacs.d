@@ -1351,24 +1351,30 @@ Failures are reported in the echo area but never block the dashboard."
   (with-eval-after-load 'agent-shell-manager
     (agent-shell-dashboard--install-hooks)))
 
-;; 任意 buffer 快速打开 dashboard:
+;; 任意 buffer 快速打开/关闭 dashboard (toggle, 类似 , b b):
 ;;   - evil normal/visual 态: ", s d" (Shell Dashboard)
 ;;   - emacs 态: "C-c o d" (Open Dashboard)
+;; 当前 buffer 已是 dashboard 时再按一次, 经 `my-switch-to-previous-buffer'
+;; 回到刚才的 buffer; 否则打开/切换到 dashboard.
 ;; dashboard 是包自带 autoload; agent-shell 已加载时 use-package 的
 ;; :after 会提前加载它. 先 require agent-shell 再调用: 否则 autoload
 ;; 加载 dashboard 的过程中会触发 :after 处理器重入同一个文件, 把包
 ;; 求值两次.
 (defun my-agent-shell-dashboard ()
-  "Open the agent-shell dashboard from any buffer.
-Require `agent-shell' first so the dashboard's `use-package :after'
-handler cannot re-enter the dashboard file while its autoload is
-still loading it.  Call the dashboard with `call-interactively':
+  "Toggle the agent-shell dashboard.
+In a dashboard buffer, return to the previous buffer like
+`my-switch-to-previous-buffer'.  Otherwise require `agent-shell'
+first so the dashboard's `use-package :after' handler cannot
+re-enter the dashboard file while its autoload is still loading it.
+Call the dashboard with `call-interactively':
 `agent-shell-dashboard' only displays itself when called
 interactively, and a plain call from this wrapper counts as a Lisp
 call, which renders the dashboard but never shows it."
   (interactive)
-  (require 'agent-shell)
-  (call-interactively #'agent-shell-dashboard))
+  (if (eq major-mode 'agent-shell-dashboard-mode)
+      (my-switch-to-previous-buffer)
+    (require 'agent-shell)
+    (call-interactively #'agent-shell-dashboard)))
 
 ;; `my-comma-leader-def' 是宏且定义于 init-evil.el; 运行期再展开, 避免
 ;; init-ai.el 单独字节编译时把宏调用编成普通函数调用 (同 init-ide.el).

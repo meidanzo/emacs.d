@@ -1288,6 +1288,39 @@ on an interactive call), so the stub is an interactive command."
       (my-agent-shell-dashboard))
     (should (equal (nreverse calls) '(agent-shell dashboard)))))
 
+(ert-deftest my-agent-shell-dashboard-toggles-back-from-dashboard ()
+  "From a dashboard buffer the wrapper returns to the previous buffer.
+Like `my-switch-to-previous-buffer' it must not reopen the dashboard
+or load agent-shell."
+  (with-temp-buffer
+    (setq major-mode 'agent-shell-dashboard-mode)
+    (let (calls)
+      (cl-letf (((symbol-function 'my-switch-to-previous-buffer)
+                 (lambda () (interactive) (push 'previous calls)))
+                ((symbol-function 'require)
+                 (lambda (feature &rest _args)
+                   (push (list 'require feature) calls) nil))
+                ((symbol-function 'agent-shell-dashboard)
+                 (lambda () (interactive) (push 'dashboard calls))))
+        (my-agent-shell-dashboard))
+      (should (equal calls '(previous))))))
+
+(ert-deftest my-agent-shell-dashboard-opens-outside-dashboard ()
+  "From a non-dashboard buffer the wrapper opens the dashboard.
+The previous-buffer switch must not fire."
+  (with-temp-buffer
+    (fundamental-mode)
+    (let (calls)
+      (cl-letf (((symbol-function 'my-switch-to-previous-buffer)
+                 (lambda () (interactive) (push 'previous calls)))
+                ((symbol-function 'require)
+                 (lambda (feature &rest _args)
+                   (push feature calls) nil))
+                ((symbol-function 'agent-shell-dashboard)
+                 (lambda () (interactive) (push 'dashboard calls))))
+        (my-agent-shell-dashboard))
+      (should (equal (nreverse calls) '(agent-shell dashboard))))))
+
 ;;; agent-shell viewport 快捷键
 
 (ert-deftest my-agent-shell-viewport-evil-normal-keybindings ()
