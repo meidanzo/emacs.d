@@ -170,6 +170,30 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
 
 ;;; agent-shell helpers
 
+(ert-deftest my-agent-shell-clipboard-image-handler-configured ()
+  "Loading agent-shell filters its handlers for the display server."
+  (require 'agent-shell)
+  (should (equal (mapcar (lambda (handler) (map-elt handler :command))
+                         agent-shell-clipboard-image-handlers)
+                 (list (if (getenv "WAYLAND_DISPLAY") "wl-paste" "xclip"))))
+  (should (functionp (map-elt (car agent-shell-clipboard-image-handlers) :save))))
+
+(ert-deftest my-agent-shell-clipboard-image-handler-matches-display-server ()
+  "Keep only wl-paste on Wayland and only xclip otherwise."
+  (let ((handlers '(((:command . "wl-paste") (:save . wayland-save))
+                    ((:command . "pngpaste") (:save . mac-save))
+                    ((:command . "xclip") (:save . x11-save)))))
+    (dolist (case '(("wayland-0" "wl-paste" wayland-save)
+                    (nil "xclip" x11-save)))
+      (let ((agent-shell-clipboard-image-handlers (copy-tree handlers))
+            (process-environment (copy-sequence process-environment)))
+        (setenv "WAYLAND_DISPLAY" (car case))
+        (my/agent-shell-select-clipboard-image-handler)
+        (should (= 1 (length agent-shell-clipboard-image-handlers)))
+        (let ((handler (car agent-shell-clipboard-image-handlers)))
+          (should (equal (map-elt handler :command) (nth 1 case)))
+          (should (eq (map-elt handler :save) (nth 2 case))))))))
+
 (ert-deftest my-agent-shell-shorten-description-collapses-lines ()
   "Collapse newlines and trim surrounding whitespace."
   (let ((my-agent-shell-command-desc-width 60))

@@ -61,6 +61,7 @@
 (defvar agent-shell-agent-configs)
 (defvar agent-shell-anthropic-authentication)
 (defvar agent-shell-anthropic-claude-environment)
+(defvar agent-shell-clipboard-image-handlers)
 (defvar agent-shell-command-completion-enabled)
 (defvar agent-shell-dot-subdir-function)
 (defvar agent-shell-file-completion-enabled)
@@ -259,7 +260,18 @@
 (unless (display-graphic-p)
   (xterm-mouse-mode 1))
 
+(defun my/agent-shell-select-clipboard-image-handler ()
+  "Select the clipboard image handler for the current display server."
+  (setq agent-shell-clipboard-image-handlers
+        (seq-filter
+         (lambda (handler)
+           (equal (map-elt handler :command)
+                  (if (getenv "WAYLAND_DISPLAY") "wl-paste" "xclip")))
+         agent-shell-clipboard-image-handlers)))
+
 (with-eval-after-load 'agent-shell
+  ;; 只保留当前显示服务器的工具, 避免 X11 下误选上游默认优先的 wl-paste.
+  (my/agent-shell-select-clipboard-image-handler)
   ;;获得 compose/viewport 混合体验
   (setq agent-shell-prefer-viewport-interaction t)
   ;; 修复终端下表格边框折返问题: GUI 用 unicode 边框, 终端用 ASCII.
