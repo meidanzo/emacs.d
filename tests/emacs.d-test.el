@@ -21,6 +21,8 @@
 (defvar agent-shell-gc-poll-interval)
 (defvar agent-shell-gc-store-file)
 (defvar agent-shell-permission-transient--current)
+(defvar agent-shell-dashboard-buffer-name)
+(defvar my-agent-shell-transcript-export--process)
 
 (ert-deftest test-general ()
   (should t))
@@ -873,28 +875,141 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
   "The export command points at a real script next to app_config."
   (should (file-exists-p (nth 1 my-agent-shell-transcript-export-command))))
 
+;; 导出必须走异步 `make-process': 同步 `process-file-shell-command' 会在
+;; dashboard 渲染路径上阻塞 Emacs 数秒 (全量读取外部 CLI 会话存储).
+;; 每个测试都把同步入口 stub 成报错, 既防旧实现误跑真实导出, 也让
+;; "只用异步" 成为可断言的契约.
+(defun my-test-export-process-stub (counter)
+  "Return a `make-process' stub counting launches into COUNTER.
+The stub returns nil (no live process), so the in-flight guard never
+suppresses a launch the throttle would allow."
+  (lambda (&rest _) (setcar counter (1+ (car counter))) nil))
+
 (ert-deftest my-agent-shell-transcript-export-refresh-throttles ()
   "A second refresh within the throttle window is skipped."
   (let ((my-agent-shell-transcript-export-last-run (float-time))
-        (runs 0))
-    (cl-letf (((symbol-function 'process-file-shell-command)
-               (lambda (_cmd) (setq runs (1+ runs)) 0)))
+        (my-agent-shell-transcript-export--process nil)
+        (runs (list 0)))
+    (cl-letf (((symbol-function 'make-process)
+               (my-test-export-process-stub runs))
+              ((symbol-function 'process-file-shell-command)
+               (lambda (&rest _) (error "blocking export"))))
       (my/agent-shell-transcript-export-refresh)
-      (should (= runs 0))
+      (should (= (car runs) 0))
       ;; force bypasses the throttle
       (my/agent-shell-transcript-export-refresh 'force)
-      (should (= runs 1))
+      (should (= (car runs) 1))
       ;; after resetting the timestamp a plain refresh runs again
       (setq my-agent-shell-transcript-export-last-run 0)
       (my/agent-shell-transcript-export-refresh)
-      (should (= runs 2)))))
+      (should (= (car runs) 2)))))
 
 (ert-deftest my-agent-shell-transcript-export-refresh-survives-failure ()
   "An export failure is reported, never raised into the dashboard scan."
-  (let ((my-agent-shell-transcript-export-last-run 0))
-    (cl-letf (((symbol-function 'process-file-shell-command)
-               (lambda (_cmd) (error "boom"))))
+  (let ((my-agent-shell-transcript-export-last-run 0)
+        (my-agent-shell-transcript-export--process nil))
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest _) (error "boom")))
+              ((symbol-function 'process-file-shell-command)
+               (lambda (&rest _) (error "blocking export"))))
       (should-not (my/agent-shell-transcript-export-refresh 'force)))))
+
+(ert-deftest my-agent-shell-transcript-export-refresh-is-async ()
+  "The export launches via `make-process' with the configured command."
+  (let ((my-agent-shell-transcript-export-last-run 0)
+        (my-agent-shell-transcript-export--process nil)
+        (args nil))
+    (cl-letf (((symbol-function 'make-process)
+               (lambda (&rest plist) (setq args plist) nil))
+              ((symbol-function 'process-file-shell-command)
+               (lambda (&rest _) (error "blocking export"))))
+      (should (my/agent-shell-transcript-export-refresh 'force))
+      (should (equal (plist-get args :command)
+                     my-agent-shell-transcript-export-command))
+      (should (functionp (plist-get args :sentinel))))))
+
+(ert-deftest my-agent-shell-transcript-export-refresh-dedups-inflight ()
+  "A live export process suppresses a second launch, even with FORCE."
+  (let ((my-agent-shell-transcript-export-last-run 0)
+        (my-agent-shell-transcript-export--process 'fake-proc)
+        (runs (list 0)))
+    (cl-letf (((symbol-function 'process-live-p)
+               (lambda (proc) (eq proc 'fake-proc)))
+              ((symbol-function 'make-process)
+               (my-test-export-process-stub runs))
+              ((symbol-function 'process-file-shell-command)
+               (lambda (&rest _) (error "blocking export"))))
+      (should-not (my/agent-shell-transcript-export-refresh 'force))
+      (should (= (car runs) 0)))))
+
+(defun my-test-wait-for-export (deadline-secs)
+  "Wait until the export process sentinel ran, or DEADLINE-SECS elapsed."
+  (let ((deadline (+ (float-time) deadline-secs)))
+    (while (and my-agent-shell-transcript-export--process
+                (< (float-time) deadline))
+      (accept-process-output nil 0.05))))
+
+(ert-deftest my-agent-shell-transcript-export-sentinel-refreshes-dashboard ()
+  "A successful export refreshes an existing dashboard buffer."
+  (skip-unless (executable-find "true"))
+  (let* ((my-agent-shell-transcript-export-last-run 0)
+         (my-agent-shell-transcript-export--process nil)
+         (my-agent-shell-transcript-export-command '("true"))
+         (agent-shell-dashboard-buffer-name
+          (generate-new-buffer-name "*test-export-dashboard*"))
+         (buf (get-buffer-create agent-shell-dashboard-buffer-name))
+         (refreshes 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-dashboard-refresh)
+                   (lambda () (setq refreshes (1+ refreshes)))))
+          (should (my/agent-shell-transcript-export-refresh 'force))
+          (my-test-wait-for-export 10)
+          (should-not my-agent-shell-transcript-export--process)
+          (should (= refreshes 1)))
+      (kill-buffer buf))))
+
+(ert-deftest my-agent-shell-transcript-export-sentinel-skips-without-dashboard ()
+  "Without a dashboard buffer the sentinel does not render anything."
+  (skip-unless (executable-find "true"))
+  (let ((my-agent-shell-transcript-export-last-run 0)
+        (my-agent-shell-transcript-export--process nil)
+        (my-agent-shell-transcript-export-command '("true"))
+        (agent-shell-dashboard-buffer-name
+         (generate-new-buffer-name "*test-export-absent*"))
+        (refreshes 0))
+    (cl-letf (((symbol-function 'agent-shell-dashboard-refresh)
+               (lambda () (setq refreshes (1+ refreshes)))))
+      (should (my/agent-shell-transcript-export-refresh 'force))
+      (my-test-wait-for-export 10)
+      (should-not my-agent-shell-transcript-export--process)
+      (should (= refreshes 0)))))
+
+(ert-deftest my-agent-shell-transcript-export-sentinel-reports-failure ()
+  "A failed export is reported and does not refresh the dashboard."
+  (skip-unless (executable-find "false"))
+  (let* ((my-agent-shell-transcript-export-last-run 0)
+         (my-agent-shell-transcript-export--process nil)
+         (my-agent-shell-transcript-export-command '("false"))
+         (agent-shell-dashboard-buffer-name
+          (generate-new-buffer-name "*test-export-fail*"))
+         (buf (get-buffer-create agent-shell-dashboard-buffer-name))
+         (refreshes 0)
+         (messages '()))
+    (unwind-protect
+        (cl-letf (((symbol-function 'agent-shell-dashboard-refresh)
+                   (lambda () (setq refreshes (1+ refreshes))))
+                  ((symbol-function 'message)
+                   (lambda (fmt &rest args)
+                     (push (apply #'format fmt args) messages))))
+          (should (my/agent-shell-transcript-export-refresh 'force))
+          (my-test-wait-for-export 10)
+          (should-not my-agent-shell-transcript-export--process)
+          (should (= refreshes 0))
+          (should (seq-some
+                   (lambda (m)
+                     (string-match-p "agent-transcript-export failed" m))
+                   messages)))
+      (kill-buffer buf))))
 
 (ert-deftest my-agent-shell-dashboard-recent-sessions-parses-imports ()
   "Imported org transcripts (with Source property) parse like native ones."

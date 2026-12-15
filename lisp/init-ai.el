@@ -36,6 +36,7 @@
 (declare-function agent-shell-dashboard-excerpt-tail "agent-shell-dashboard")
 (declare-function agent-shell-dashboard--buffer-at-point "agent-shell-dashboard")
 (declare-function agent-shell-dashboard--install-hooks "agent-shell-dashboard")
+(declare-function agent-shell-dashboard-refresh "agent-shell-dashboard")
 (declare-function agent-shell-attention-notify-default "agent-shell-attention")
 (declare-function agent-shell-attention-render-active "agent-shell-attention")
 (declare-function agent-shell-resume-session "agent-shell")
@@ -77,6 +78,7 @@
 (defvar agent-shell-viewport-edit-mode-map)
 (defvar agent-shell-viewport-view-mode-map)
 (defvar agent-shell-dashboard-recent-sessions-count)
+(defvar agent-shell-dashboard-buffer-name)
 
 (defun my-gptel-mode-setup ()
   "Setup of gptel."
@@ -1157,10 +1159,11 @@ The cache-root regexp deliberately admits dot-directories such as
 
 (defun my/agent-shell-dashboard--recent-sessions ()
   "Return recent sessions from cache and legacy transcript dirs.
-Refresh external CLI session transcripts first (idempotent), then scan.
-Newest first, excluding live sessions and duplicate ids.  Entries from
-old org transcripts have no `:id' and are still listed so the
-transcript can be opened with RET."
+Kick off a background refresh of external CLI transcripts first
+\(idempotent, throttled), then scan; the export's sentinel re-renders
+the dashboard when new transcripts land.  Newest first, excluding live
+sessions and duplicate ids.  Entries from old org transcripts have no
+`:id' and are still listed so the transcript can be opened with RET."
   (my/agent-shell-transcript-export-refresh)
   (let ((limit (or agent-shell-dashboard-recent-sessions-count 4))
         (live (if (fboundp 'agent-shell-dashboard--live-session-ids)
@@ -1227,19 +1230,56 @@ open as a plain file."
 (defvar my-agent-shell-transcript-export-last-run 0
   "Time of the last export refresh; throttles repeated scans.")
 
+(defvar my-agent-shell-transcript-export--process nil
+  "Live background export process, or nil; dedups concurrent launches.")
+
+(defun my/agent-shell-transcript-export--sentinel (proc _event)
+  "Handle export PROC completion: refresh the dashboard or report failure."
+  (when (memq (process-status proc) '(exit signal))
+    (setq my-agent-shell-transcript-export--process nil)
+    (let ((status (process-exit-status proc))
+          (buf (process-buffer proc)))
+      (when (buffer-live-p buf)
+        (let ((output (with-current-buffer buf
+                        (string-trim (buffer-string)))))
+          (kill-buffer buf)
+          (if (zerop status)
+              ;; 导出落地后重渲染, 让新转录无需手动 g 即可出现.
+              ;; 渲染里的 refresh 受 300s 节流, 不会再次启动导出.
+              (when (and (fboundp 'agent-shell-dashboard-refresh)
+                         (bound-and-true-p agent-shell-dashboard-buffer-name)
+                         (get-buffer agent-shell-dashboard-buffer-name))
+                (agent-shell-dashboard-refresh))
+            (message "agent-transcript-export failed: %s"
+                     (if (string-empty-p output)
+                         (format "exit status %s" status)
+                       output))))))))
+
 (defun my/agent-shell-transcript-export-refresh (&optional force)
-  "Run `my-agent-shell-transcript-export-command' unless it ran recently.
-FORCE bypasses the throttle.  Returns non-nil when the command ran.
+  "Start `my-agent-shell-transcript-export-command' in the background.
+Skipped when it ran within the last 300 seconds (FORCE bypasses the
+throttle) or when an earlier export is still running.  Returns non-nil
+when a new process was started.  The export reads the whole external
+CLI session store, so it must never run synchronously on the dashboard
+render path; the sentinel refreshes the dashboard once it finishes.
 Failures are reported in the echo area but never block the dashboard."
-  (when (or force
-            (> (float-time)
-               (+ my-agent-shell-transcript-export-last-run 300)))
+  (when (and (or force
+                 (> (float-time)
+                    (+ my-agent-shell-transcript-export-last-run 300)))
+             (or (null my-agent-shell-transcript-export--process)
+                 (not (process-live-p
+                       my-agent-shell-transcript-export--process))))
     (setq my-agent-shell-transcript-export-last-run (float-time))
     (let ((default-directory "~/"))
       (condition-case err
           (progn
-            (process-file-shell-command
-             (string-join my-agent-shell-transcript-export-command " "))
+            (setq my-agent-shell-transcript-export--process
+                  (make-process
+                   :name "agent-transcript-export"
+                   :buffer " *agent-transcript-export*"
+                   :command my-agent-shell-transcript-export-command
+                   :noquery t
+                   :sentinel #'my/agent-shell-transcript-export--sentinel))
             t)
         (error
          (message "agent-transcript-export failed: %s"
