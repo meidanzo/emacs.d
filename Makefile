@@ -7,7 +7,7 @@ PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
 
-.PHONY: test test-matrix test-elate test-elate-dashboard test-elate-permission-viewport test-elate-manager-viewport clean githooks spellcheck compile install lint mutation lint-baseline
+.PHONY: test test-matrix test-elate test-elate-dashboard test-elate-permission-viewport test-elate-manager-viewport clean githooks spellcheck compile compile-baseline install lint mutation lint-baseline
 
 # Delete byte-compiled files etc.
 clean:
@@ -28,7 +28,9 @@ spellcheck:
 
 # Compile the personal Lisp files.  `byte-compile-file' reports syntax
 # errors by returning nil while Emacs still exits 0, so collect those
-# failures and fail only on them; warnings are counted, not fatal.
+# failures and fail only on them; warnings are counted and must stay at
+# or below the total in tests/bytecompile-baseline (regenerate after a
+# reduction with: make compile-baseline).
 # Obsolete usage is the exception: any obsolete function/variable
 # warning not matched by tests/obsolete-whitelist.eld (one anchored
 # grep -E pattern per line, no comments; format: file:.*‘symbol’)
@@ -56,8 +58,32 @@ compile: install
 	  rm -f $$log; \
 	  exit 1; \
 	fi; \
-	echo "Byte-compile OK ($$warnings warning(s))"; \
+	if [ -n "$$BASELINE_UPDATE" ]; then \
+		echo "$$warnings" > tests/bytecompile-baseline; \
+		echo "tests/bytecompile-baseline updated to $$warnings"; \
+		rm -f $$log; \
+		exit 0; \
+	fi; \
+	if [ ! -f tests/bytecompile-baseline ]; then \
+		echo "missing tests/bytecompile-baseline (run: make compile-baseline)"; \
+		rm -f $$log; \
+		exit 1; \
+	fi; \
+	baseline=$$(cat tests/bytecompile-baseline); \
+	if [ "$$warnings" -gt "$$baseline" ]; then \
+		echo "Byte-compile warnings $$warnings exceed baseline $$baseline (tests/bytecompile-baseline):"; \
+		grep "Warning:" $$log | tail -n 20; \
+		rm -f $$log; \
+		exit 1; \
+	fi; \
+	echo "Byte-compile OK ($$warnings warning(s), baseline $$baseline)"; \
 	rm -f $$log
+
+# Regenerate tests/bytecompile-baseline from the current tree (uses the
+# same count as the compile check).  Ratchet down only; an increase is
+# visible in the file's diff.
+compile-baseline:
+	@$(MAKE) --no-print-directory compile BASELINE_UPDATE=1
 
 # Run tests.
 test: compile spellcheck

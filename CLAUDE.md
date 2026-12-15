@@ -6,8 +6,7 @@
 ## 0. 维护指南
 
 - 当自动化检查规则变化时（如 make lint 增加新检查项），更新相应章节
-- 当发现规则与实际冲突时，先在报告中说明，再更新文档
-- 不要在此文件中记录可以通过代码或配置表达的规则
+- 跨项目的文档维护元规则见全局 ~/.claude/CLAUDE.md「维护指南」
 
 ## 1. 通用规则
 
@@ -21,28 +20,18 @@
 
 ## 2. 代码质量（自动检查，无需人工逐条核对）
 
-`make lint` 强制：
+静态检查项清单以 tests/lint.el 注释与 `make lint` / `make compile` 的
+失败输出为准，不在此复述。人工只需知道三类信息：
 
-- 括号与语法：所有 .el 文件可被完整 read（原 `check-parens` 对字符
-  字面量有误报，见 tests/lint.el）。
-- Checkdoc：每个文件的实际 issue 数（计数见 tests/lint.el 的
-  lint-count-checkdoc）不得超过 tests/checkdoc-baseline.eld 基线；
-  基线经 `make lint-baseline` 重新生成。新增代码零新增债务，
-  新文件必须零 issue。
-- 过时函数：`make compile` 对 obsolete 警告硬失败
-  （豁免见 tests/obsolete-whitelist.eld）。
-- 包兼容性：lisp/ 里每个 use-package/require 必须在 elpa 或 site-lisp
-  中可解析；site-lisp 头部的 Emacs 版本要求不得超过运行版本。
-- 重复配置：重复 setq（同变量不同值）、重复 defun、同一键绑不同命令、
-  重复 advice 一律失败（白名单 tests/dup-whitelist.eld）。键位只静态
-  扫描顶层 form 的 define-key/global-set-key/evil-define-key/
-  general-define-key/my-comma-leader-def 五种写法（global-set-key
-  视作 define-key global-map）；嵌套或计算式绑定不在覆盖内。
-- 测试脚本放置：ert-deftest 只允许出现在 tests/。
-
-`make compile`（pre-commit 与 CI 已跑）继续报告 byte-compile 警告数；
-当前基线 103，理想趋势是只减不增。新增代码不应引入新警告。变量与函数命名仍需人工留意。
-init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见该处注释）。
+- 基线/白名单：checkdoc 基线 tests/checkdoc-baseline.eld（`make
+  lint-baseline` 重生成）；byte-compile 警告总数基线
+  tests/bytecompile-baseline（`make compile-baseline` 重生成，只减不增）；
+  obsolete 豁免 tests/obsolete-whitelist.eld；重复配置白名单
+  tests/dup-whitelist.eld。新增代码零新增债务，新文件必须零 issue。
+- lint 覆盖缺口：键绑定重复检测只扫顶层 form（写法清单见 tests/lint.el），
+  嵌套或计算式绑定不在覆盖内；变量与函数命名无自动检查。
+- 例外：init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见
+  该处注释）。
 
 ## 3. 测试
 
@@ -54,7 +43,6 @@ init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见该�
   并告知用户换了测试方法。
 - "只修改某个文件"不自动等于"禁止新增测试"。
   如果补测试需要新增文件或超出修改范围，先询问，不要自行猜测。
-- 对于测试要求和实际不符的，需要用户决断。
 
 运行（怎么跑）：
 - 经项目测试入口运行 ERT（入口内部可用 batch Emacs）。
@@ -65,6 +53,10 @@ init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见该�
 - 交互场景：`make test-elate`（需要 elate；跑 `tests/elate/interactive.eld`，
   覆盖 post-command-hook、minibuffer/C-g、undo、keyboard macro；
   pre-commit/CI 不跑）。
+- agent-shell 交互行为改动后，跑对应的 `make test-elate-*` 场景目标
+  （清单与断言契约见 Makefile 注释；与 `test-elate` 同一沙箱契约，
+  pre-commit/CI 同样不跑）；修改 tests/lint.el 后跑 `make mutation`
+  验证 lint 检查本身。
 - 隔离加载验证走项目自带 test/build 入口；没有入口时用 elate 沙箱。
 - 有活 daemon/server 时，改完经 `emacsclient` eval 做只读确认；
   没有时用 `make test-matrix` 的隔离 daemon 或 elate 确认，不强行启动用户会话。
@@ -76,6 +68,10 @@ init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见该�
   以及剩余的 byte-compile 警告。
 
 ## 4. 代码审查
+
+本节是审查方（/code-review、codex 或独立复审子代理）的项目附加约束：
+审查方看不到本文件，调用审查时必须把本节相关条目显式传给审查方；
+审查工具与模型选择见全局 CLAUDE.md 路由表。
 
 - 审查 Emacs 配置时用隔离 daemon（`make test-matrix`）或 elate 验证，
   避免污染用户活会话；需要交互行为（键、minibuffer、transient）时用 elate。
@@ -92,10 +88,7 @@ init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见该�
 - 复审输入包含完整 diff、被改文件全文及其 require/加载链（含 elpa 包源码），
   不能只给 diff。
 - 检查非预期的行为变更。
-- 检查重复配置（已由 `make lint` 覆盖）。
-- 检查加载顺序和依赖关系（依赖可解析已由 `make lint` 覆盖；
-  加载顺序仍需人工）。
-- 检查钩子和建议（advice）（重复 advice 已由 `make lint` 覆盖）。
+- 检查加载顺序（依赖可解析已由 `make lint` 覆盖）。
 - 检查 advice 是否仍必要、能否用 hook/配置替代，是否与上游修复重复。
 - 检查宏展开与加载顺序：宏必须在调用前定义；确认
   `with-eval-after-load`/`eval-and-compile`/native-comp 的时机。
@@ -103,8 +96,9 @@ init-hydra.el 文件尾部局部关闭了 docstrings-wide 警告（原因见该�
   测试必须使用临时目录/沙箱并清理。
 - 涉及运行时行为的复审结论须附最小复现（ERT 或 elate 场景），
   主会话复现后再采纳。
-- 检查版本条件与 `init.el` 的 minver 一致；当前最低版本是 30.1，
-  不得写低于 30.1 的分支；若要升级 minver，先改 init.el 并清理旧分支。
+- 检查版本条件与 `init.el` 的 minver 一致（数值以 init.el 声明为准，
+  文档不写死）；不得写低于 minver 的分支；若要升级 minver，先改
+  init.el 并清理旧分支。
 - 检查性能影响。
 - 报告潜在的兼容性问题。
 
