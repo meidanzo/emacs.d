@@ -959,6 +959,9 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
     "ce" 'LaTeX-environment
     "ck" 'auctex-cont-latexmk-toggle
     "cd" 'TeX-view
+    "ci" 'my-citar-latex-insert-edit
+    "cb" 'citar-insert-bibtex
+    "co" 'citar-open
     "c[" 'cdlatex-environment
     "c=" 'reftex-toc
 

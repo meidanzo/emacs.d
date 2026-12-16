@@ -78,6 +78,7 @@
   (setq keyfreq-excluded-regexp
         '("^ace-jump-"
           "^backward-"
+          "^citar-"
           "^company-"
           "^dired"
           "^evil-"

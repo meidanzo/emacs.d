@@ -2,7 +2,7 @@
 ;; Copyright (C) 2026 meidanzo <meidanzo@foxmail.com> and others
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 ;;; Commentary:
-;;; 配置插件: AUCTeX + RefTeX + CDLaTeX + amsreftex + auctex-cont-latexmk + auctex-label-numbers + evil-tex + ivy-bibtex
+;;; 配置插件: AUCTeX + RefTeX + CDLaTeX + amsreftex + auctex-cont-latexmk + auctex-label-numbers + evil-tex + citar
 ;;; + preview-auto
 
 
@@ -17,7 +17,7 @@
 ;; 折叠标记 -> TeX-fold-mode
 ;; 自动预览: preview-auto(GUI) + prettify-symbols-mode(Terminal)
 ;; 显示折叠的编号 -> auctex-label-numbers-mode
-;; 搜索和管理 BibTeX 参考文献 -> ivy-bibtex
+;; 搜索和管理 BibTeX 参考文献 -> citar
 
 
 ;; - 使用方法
@@ -35,6 +35,9 @@
 ;; leader(,) + "ce": 插入环境
 ;; leader(,) + "ck": 持续编译
 ;; leader(,) + "cd": 打开zathura预览
+;; leader(,) + "ci": 选文献并插入/编辑 \\cite
+;; leader(,) + "cb": 插入 BibTeX 条目
+;; leader(,) + "co": 打开文献 PDF/链接/笔记
 ;; leader(,) + "=" : 显示目录
 ;; leader(,) + "lk": 关闭编译进程
 ;; leader(,) + "le": 居中显示输出缓冲区
@@ -61,7 +64,7 @@
 (eval-when-compile
   (dolist (lib '(tex-mode tex latex font-latex tex-fold preview
                  reftex amsreftex cdlatex evil-tex preview-auto
-                 auctex-cont-latexmk auctex-label-numbers))
+                 auctex-cont-latexmk auctex-label-numbers citar citar-latex))
     (require lib)))
 
 (defun my-auctex-setup ()
@@ -433,7 +436,7 @@
           ("st" "stackrel" "\\stackrel{?}{}" cdlatex-position-cursor nil nil t)
           ("te" "insert text" "\\text{?}" cdlatex-position-cursor nil nil t)
           ("the" "insert theorem env" "" cdlatex-environment ("theorem") t nil)
-          ("cte" "insert citation using ivy-bibtex" "" ivy-bibtex-with-local-bibliography nil t nil)
+          ("cte" "insert citation using citar" "" my-citar-latex-insert-edit nil t nil)
           ("vd" "insert vdots" "\\vdots" nil nil t t))))
 
 (defun my-set-cdlatex-env-alist ()

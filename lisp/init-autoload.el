@@ -113,7 +113,6 @@
 (autoload 'cmd-rewind-mode "cmd-rewind" "" t)
 (autoload 'vundo "vundo" "" t)
 (autoload 'yas-minor-mode-on "yasnippet" "" t)
-;; (autoload 'ivy-bibtex "ivy-bibtex" "" t)
 (autoload 'evil-snipe-mode "evil-snipe" nil t)
 (autoload 'evil-snipe-override-mode "evil-snipe" nil t)
 (autoload 'grip-mode "grip-mode" "Toggle grip-mode." t)

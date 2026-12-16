@@ -112,7 +112,6 @@
   (require-init 'init-ibuffer t)
   (require-init 'init-bookmark)
   ;; (require-init 'init-ivy)
-  ;; (require-init 'init-ivy-bibtex)
   (require-init 'init-windows)
   (require-init 'init-javascript t)
   (require-init 'init-org t)
@@ -144,6 +143,7 @@
   (require-init 'init-hydra) ; hotkey is required everywhere
   (require-init 'init-company)
   (require-init 'init-completing-read)
+  (require-init 'init-citar)
 
   ;; tools nice to have
   (require-init 'init-ai t)

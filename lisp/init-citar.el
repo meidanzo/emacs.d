@@ -1,0 +1,88 @@
+;;; init-citar.el --- Bibliography management with citar -*- lexical-binding: t; -*-
+;; Copyright (C) 2026 meidanzo <meidanzo@foxmail.com> and others
+;; SPDX-License-Identifier: GPL-3.0-or-later
+;;; Commentary:
+
+;; my-citar-open-pdf-zathura is adapted from the external PDF opener in
+;; https://gitee.com/mickey991/emacs-config.git.  The former ivy-specific
+;; setup and citation formatter were removed during the citar migration.
+;; Original source:
+;;   https://gitee.com/mickey991/emacs-config.git
+;; Copyright (c) 2023 金色飞贼 (小米)
+;; Licensed under the MIT License
+
+;;; Code:
+
+;; Load these libraries only while byte-compiling so their variables and
+;; functions are visible without adding runtime requires to this block.
+(eval-when-compile
+  (dolist (lib '(citar citar-latex citar-embark))
+    (require lib)))
+
+(defun my-citar-existing-paths (paths)
+  "Return expanded elements of PATHS that currently exist."
+  (delq nil
+        (mapcar (lambda (path)
+                  (let ((expanded (expand-file-name path)))
+                    (when (file-exists-p expanded)
+                      expanded)))
+                paths)))
+
+(defun my-citar-latex-insert-edit (&optional arg)
+  "Insert or edit a LaTeX citation, optionally rebuilding the cache with ARG."
+  (interactive "P")
+  ;; citar 1.4.0 omits `interactive' from its adapter; make this command
+  ;; available both to CDLaTeX's funcall and to normal interactive dispatch.
+  (citar-latex-insert-edit arg))
+
+(defun my-citar-open-pdf-zathura (file)
+  "Open bibliography FILE with zathura."
+  (start-process "zathura" "*citar-zathura*"
+                 (or (executable-find "zathura") "zathura") file))
+
+;; `citar-latex' has to be loaded before setting its :safe 'always options:
+;; setting those names first creates lexical variables, and a later defcustom
+;; cannot turn them into special variables.  Other citar libraries stay lazy.
+(require 'citar-latex)
+
+(setq citar-bibliography
+      (my-citar-existing-paths
+       '("~/Documents/math/LaTeX/Zotero-Library/Ref-setting/Main.bib"))
+      citar-library-paths
+      (my-citar-existing-paths
+       '("~/Documents/math/LaTeX/Zotero-Library/"))
+      ;; Do not pass a missing notes directory to citar's path normalization.
+      citar-notes-paths
+      (my-citar-existing-paths '("~/repos/notes/ref/"))
+      citar-library-file-extensions '("pdf" "djvu" "jpg")
+      ;; Match KEY-suffix.pdf, KEY_suffix.pdf, and KEY suffix.pdf as well as
+      ;; KEY.pdf, approximating bibtex-completion's additional-PDF discovery.
+      citar-file-additional-files-separator "[-_ ]"
+      citar-file-open-functions
+      `(("pdf" . my-citar-open-pdf-zathura)
+        ("djvu" . my-citar-open-pdf-zathura)
+        ("jpg" . my-citar-open-pdf-zathura)
+        ("html" . citar-file-open-external)
+        (t . find-file))
+      citar-latex-prompt-for-extra-arguments nil
+      citar-latex-default-cite-command "cite"
+      citar-latex-prompt-for-cite-style nil
+      citar-default-action #'citar-insert-citation)
+
+(with-eval-after-load 'citar
+  ;; Preserve the old file and note glyphs without dropping link/cited icons.
+  (setq citar-indicators
+        (list citar-indicator-links
+              (citar-indicator-create
+               :symbol "⌘" :function #'citar-has-files :tag "has:files")
+              (citar-indicator-create
+               :symbol "✎" :function #'citar-has-notes :tag "has:notes")
+              citar-indicator-cited))
+  (add-hook 'LaTeX-mode-hook #'citar-capf-setup)
+  (require 'citar-embark))
+
+(with-eval-after-load 'citar-embark
+  (citar-embark-mode 1))
+
+(provide 'init-citar)
+;;; init-citar.el ends here

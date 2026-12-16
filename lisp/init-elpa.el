@@ -102,8 +102,6 @@
     pulseaudio-control
     undo-tree
     js-doc
-    ;; bibtex-completion
-    ;; ivy-bibtex
     wgrep
     tablist ; required by pdf-tools
     pdf-tools ; @see https://github.com/vedang/pdf-tools/issues/102
@@ -387,8 +385,6 @@ where `after-init-time' is already set when `-l' files load."
 (require-package 'textile-mode)
 (require-package 'git-timemachine)
 (require-package 'exec-path-from-shell)
-;; (require-package 'bibtex-completion)
-;; (require-package 'ivy-bibtex)
 (require-package 'find-file-in-project)
 (require-package 'sudo-edit)
 (require-package 'command-log-mode)
@@ -492,6 +488,8 @@ where `after-init-time' is already set when `-l' files load."
 (require-package 'ast-grep)
 
 ;; LaTeX
+(require-package 'citar)
+(require-package 'citar-embark)
 (require-package 'auctex)
 (require-package 'auctex-cont-latexmk)
 (require-package 'auctex-label-numbers)

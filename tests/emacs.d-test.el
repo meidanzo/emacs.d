@@ -1579,4 +1579,43 @@ on it would signal \"Opening directory\" and abort init."
           (should-not my-package-quickstart-ensured))
       (delete-directory tmp t))))
 
+;;; Citar bibliography workflow
+
+(ert-deftest my-citar-latex-insert-citation-without-prompts ()
+  "Citar inserts comma-separated keys in an unadorned \\cite command."
+  (require 'latex)
+  (with-temp-buffer
+    (LaTeX-mode)
+    (let ((citar-latex-prompt-for-extra-arguments nil)
+          (citar-latex-default-cite-command "cite")
+          (citar-latex-prompt-for-cite-style nil))
+      (citar-latex-insert-citation '("Knuth1997" "Alice13")))
+    (should (equal (buffer-string) "\\cite{Knuth1997,Alice13}"))))
+
+(ert-deftest my-citar-open-pdf-zathura-starts-viewer ()
+  "The external bibliography opener invokes zathura with the target file."
+  (let (process-args)
+    (cl-letf (((symbol-function 'start-process)
+               (lambda (&rest args) (setq process-args args) nil))
+              ((symbol-function 'executable-find)
+               (lambda (program) (concat "/fake/bin/" program))))
+      (my-citar-open-pdf-zathura "/tmp/Knuth1997.pdf"))
+    (should (equal process-args
+                   '("zathura" "*citar-zathura*"
+                     "/fake/bin/zathura" "/tmp/Knuth1997.pdf")))))
+
+(ert-deftest my-citar-existing-paths-filters-missing-notes ()
+  "Only existing bibliography, library, or notes paths are retained."
+  (let* ((directory (make-temp-file "citar-paths" t))
+         (existing (expand-file-name "existing" directory))
+         (missing (expand-file-name "missing" directory))
+         (missing-notes (expand-file-name "notes/ref/" directory)))
+    (unwind-protect
+        (progn
+          (make-directory existing)
+          (should (equal (my-citar-existing-paths
+                          (list missing existing missing-notes))
+                         (list existing))))
+      (delete-directory directory t))))
+
 (ert-run-tests-batch-and-exit)
