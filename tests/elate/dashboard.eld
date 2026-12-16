@@ -1,20 +1,4 @@
 ;;; dashboard.eld --- agent-shell dashboard keybinding regression -*- mode: emacs-lisp; -*-
-;; Run with: make test-elate-dashboard
-;; The session block loads tests/elate/harness.el, which copies the real
-;; config into the elate sandbox and loads it.  The steps then drive real
-;; keys through the command loop.
-;;
-;; Regression: `my-agent-shell-dashboard' requires `agent-shell' before
-;; calling the dashboard autoload (avoids a `use-package :after'
-;; re-entry), but the dashboard package only pops to its buffer when
-;; called interactively.  A plain call renders the buffer without showing
-;; it, so the keys below would appear to do nothing; the call must go
-;; through `call-interactively'.
-;;
-;; Toggle: pressing the same keys inside the dashboard must return to
-;; the previous buffer (like , b b), and pressing them again must come
-;; back to the dashboard — in both evil normal (, s d) and emacs
-;; (C-c o d) state.
 
 (:name "agent-shell dashboard keybindings"
  :session (:ui "tty" :size "120x36" :config "init-file"

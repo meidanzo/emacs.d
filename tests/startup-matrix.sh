@@ -1,25 +1,4 @@
 #!/bin/sh
-# Startup matrix: exercise the real init in batch, direct TTY, daemon,
-# daemon+TTY client, direct GUI, and daemon+GUI client, then assert the
-# environment-specific values that differ between those paths.
-#
-# Why: batch and daemon tests do not cover each other.  The daemon has no
-# graphical frame while init runs, so init-time (display-graphic-p) branches
-# and daemonp branches can look correct in one mode and wrong in another.
-# This harness pins the current behaviour of every startup path.
-#
-# Sandbox rules (CLAUDE.md section 5): copy the real config and elpa into a
-# private temp dir; use a temp HOME/XDG tree; never write to the user's
-# config, elpa, or live Emacs.  Every external command is bounded by
-# timeout; daemons and Xvfb are tracked by PID and cleaned up.
-#
-# GUI modes need an X-capable Emacs and Xvfb.  They are skipped when either
-# is absent, unless MATRIX_REQUIRE_GUI=1 (local force; CI's Emacs has no X).
-# A skipped mode is reported as "unverified" at the end, so a green run
-# never looks like every startup branch was exercised.
-#
-# Usage: sh tests/startup-matrix.sh
-# Entry: make test-matrix
 
 set -u
 
@@ -43,9 +22,6 @@ XVFB_PID=
 DISPLAY_N=
 MATRIX_DISPLAY=
 GUI=0
-# The three modes that only run when GUI=1.  Named here so the summary can
-# report them as unverified instead of letting "N checks passed" imply they
-# ran.
 GUI_MODES="gui-direct daemon-gui-client daemon-gui-client-late"
 CLEANED=
 FAILURES=0
@@ -164,16 +140,8 @@ make_sandbox() {
   [ -f "$SANDBOX/early-init.el" ] || fail "early-init.el missing from sandbox"
   [ -d "$ELPA_DIR" ] || fail "elpa missing: $ELPA_DIR (run make install first)"
   cp -a "$ELPA_DIR" "$SANDBOX/elpa" || fail "copy elpa"
-  # With `--init-directory $SANDBOX' (direct/daemon) or `-l $SANDBOX/init.el'
-  # (batch, which sets `user-emacs-directory' from the init file), the
-  # quickstart file lives in $SANDBOX itself, not in elpa/.  Remove both
-  # the source and the compiled file so every mode starts with the
-  # per-package activation path; each mode also removes them right before
-  # it runs, since the previous mode's init may have recreated them.
   rm -f "$SANDBOX/package-quickstart.el" "$SANDBOX/package-quickstart.elc"
 
-  # Load the real early-init after pointing package-user-dir at the copied
-  # elpa, and stop package installation from reaching the network.
   mv "$SANDBOX/early-init.el" "$SANDBOX/early-init-real.el"
   cat > "$SANDBOX/early-init.el" <<'EOF'
 ;;; -*- lexical-binding: t; -*-
@@ -215,7 +183,6 @@ EOF
   check_elisp "$FRAME_HOOK"
 }
 
-# write_runner FILE MODE REQUIRE_AGENT EXIT DELETE_FRAME
 write_runner() {
   _file=$1
   _mode=$2
@@ -271,7 +238,7 @@ expect() {
   fi
 }
 
-expect_absent() { # FILE LABEL
+expect_absent() {
   CHECKS=$((CHECKS + 1))
   if [ -e "$1" ]; then
     FAILURES=$((FAILURES + 1))
@@ -281,7 +248,7 @@ expect_absent() { # FILE LABEL
   fi
 }
 
-expect_present() { # FILE LABEL
+expect_present() {
   CHECKS=$((CHECKS + 1))
   if [ -e "$1" ]; then
     say "ok   $2"
@@ -371,15 +338,13 @@ run_batch() {
     || fail_log "$_log" "batch startup failed"
 }
 
-run_direct() { # MODE GUI-P
+run_direct() {
   _mode=$1
   _gui=$2
   _log=$TMP/logs/$_mode.log
   _runner=$TMP/runner-$_mode.el
   _shell=$TMP/run-$_mode.sh
   write_runner "$_runner" "$_mode" 1 1 0
-  # A previous mode's init recreated the quickstart file (see make_sandbox);
-  # drop it again so this mode really exercises per-package activation.
   rm -f "$SANDBOX/package-quickstart.el" "$SANDBOX/package-quickstart.elc"
   if [ "$_gui" = 1 ]; then
     cat > "$_shell" <<EOF
@@ -403,13 +368,11 @@ EOF
   fi
 }
 
-start_daemon() { # PRELOAD
+start_daemon() {
   _preload=${1:-0}
   DAEMON_SEQ=$((DAEMON_SEQ + 1))
   DAEMON_NAME="startup-matrix-$$-$DAEMON_SEQ"
   _log=$TMP/logs/daemon-start-$DAEMON_SEQ.log
-  # See run_direct: drop the quickstart file so the daemon starts with
-  # per-package activation.
   rm -f "$SANDBOX/package-quickstart.el" "$SANDBOX/package-quickstart.elc"
   if [ "$GUI" = 1 ]; then
     env MATRIX_DAEMON_ENV="daemon-$DAEMON_SEQ" DISPLAY="$MATRIX_DISPLAY" \
@@ -435,10 +398,6 @@ start_daemon() { # PRELOAD
   done
   [ "$_ready" = 1 ] || fail_log "$_log" "daemon did not become ready"
 
-  # Load agent-shell before any frame so the daemon's init-time
-  # (display-graphic-p) branch is fixed; the GUI client then proves the
-  # value from daemon-init time survives into the client frame.  The
-  # late-load daemon below deliberately skips this step.
   if [ "$_preload" = 1 ]; then
     timeout "$CLIENT_TIMEOUT" "$EMACSCLIENT" -s "$DAEMON_NAME" \
       -e '(require (quote agent-shell) nil t)' >/dev/null 2>&1 \
@@ -466,10 +425,6 @@ run_daemon_eval() {
   _runner=$TMP/runner-daemon.el
   _shell=$TMP/run-daemon-eval.sh
   write_runner "$_runner" daemon 0 0 0
-  # Run from a known client cwd: the server uses the emacsclient cwd as
-  # default-directory for the evaluation.  The driver is loaded from a
-  # file, so its buffer-name is an implementation detail; the cwd, the
-  # absence of a client frame, and the environment are the assertions.
   cat > "$_shell" <<EOF
 #!/bin/sh
 cd '$TMP/client-cwd'
@@ -481,7 +436,7 @@ EOF
     || fail_log "$_log" "daemon eval failed"
 }
 
-run_daemon_client() { # MODE GUI-P REQUIRE_AGENT
+run_daemon_client() {
   _mode=$1
   _gui=$2
   _require=$3
@@ -552,9 +507,6 @@ if [ "$GUI" = 1 ]; then
     "daemon kill-emacs must run kill-emacs-hook (late)"
 fi
 
-# The batch mode is the bare `emacs --batch -Q -l init.el` path.  The
-# Makefile's make test entry additionally sets my-disable-idle-timer t, so
-# this is the stricter baseline: idle timers are not forced on.
 check_mode batch \
   daemonp=nil noninteractive=t graphic=nil package-enable=t \
   disable-idle=nil table-borders=nil xterm-mouse=t frame-hook=none \
@@ -583,8 +535,6 @@ if [ "$GUI" = 1 ]; then
     daemonp=t noninteractive=nil graphic=t package-enable=nil \
     disable-idle=t table-borders=nil xterm-mouse=t frame-hook=gui \
     daemon-env=daemon-1 client-env=nil agent-loaded=t
-  # Same daemon startup without the preload: agent-shell loads inside the
-  # GUI client, the natural lazy-load path, and must see the GUI frame.
   check_mode daemon-gui-client-late \
     daemonp=t noninteractive=nil graphic=t package-enable=nil \
     disable-idle=t table-borders=t xterm-mouse=t frame-hook=gui \

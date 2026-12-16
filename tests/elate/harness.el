@@ -1,13 +1,5 @@
 ;;; harness.el --- load the real config in an elate sandbox -*- lexical-binding: t; -*-
 
-;;; Commentary:
-;; elate starts a disposable fake HOME with a generated init.  This file
-;; copies the real config and elpa into a throwaway directory under that
-;; HOME, blocks package installation, and loads the sandbox init.
-;; tests/elate/* scenarios drive the result with real keys.
-
-;;; Code:
-
 (let* ((here (file-name-directory (or load-file-name buffer-file-name)))
        (repo (expand-file-name "../.." here))
        (sandbox (expand-file-name "~/elate-config/emacs.d"))
@@ -28,8 +20,6 @@
   (advice-add 'package-vc-install :override #'my-elate-block-install)
   (advice-add 'package-refresh-contents :override #'my-elate-block-install)
   (package-initialize)
-  ;; The real init asks before creating Rime's user-data directory; give it
-  ;; an existing directory so the prompt never blocks startup.
   (make-directory (expand-file-name "~/.local/share/emacs-rime") t)
   (dolist (f '("init.el" "early-init.el" "custom-set-variables.el"))
     (let ((src (expand-file-name f repo)))
@@ -38,8 +28,6 @@
   (dolist (d '("lisp" "site-lisp"))
     (copy-directory (expand-file-name d repo)
                     (expand-file-name d sandbox) nil t t))
-  ;; make test/compile may leave .elc files newer than the source; force
-  ;; the sandbox to exercise the checked-in .el files.
   (dolist (f (directory-files-recursively (expand-file-name "lisp" sandbox)
                                           "\\.elc\\'"))
     (delete-file f))
@@ -48,4 +36,3 @@
   (load (expand-file-name "init.el" sandbox) nil t))
 
 (provide 'elate-harness)
-;;; harness.el ends here

@@ -1,14 +1,5 @@
 ;;; startup-matrix-driver.el --- record startup state for tests/startup-matrix.sh -*- lexical-binding: t; -*-
 
-;;; Commentary:
-;; Loaded by tests/startup-matrix.sh after the real init in batch, TTY,
-;; GUI, daemon, and daemon-client modes.  It writes KEY=VALUE lines
-;; describing which startup path was taken; the shell harness asserts
-;; those values.  This is deliberately not an ERT test: the values only
-;; make sense in a fresh process started as that mode.
-
-;;; Code:
-
 (defun startup-matrix--line (key value)
   "Return a KEY=VALUE line for the startup matrix report."
   (format "%s=%s\n" key value))
@@ -68,4 +59,3 @@
     (kill-emacs)))
 
 (provide 'startup-matrix-driver)
-;;; startup-matrix-driver.el ends here

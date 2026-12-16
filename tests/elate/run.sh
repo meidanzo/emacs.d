@@ -1,12 +1,4 @@
 #!/bin/sh
-# Run the interactive elate scenario and clean up its sandbox.
-#
-# elate's own teardown can leave the sandboxed Emacs process behind.  The
-# wrapper gives the run a private ELATE_HOME, so every session directory
-# and process belongs to this run; cleanup kills those processes and
-# removes the whole home.  It also verifies the repository's elpa was not
-# modified.  Entry: make test-elate (interactive.eld) and
-# make test-elate-dashboard (dashboard.eld); SCENARIO overrides the file.
 
 set -u
 
@@ -15,10 +7,6 @@ SCENARIO=${SCENARIO:-$REPO/tests/elate/interactive.eld}
 ELATE=${ELATE:-elate}
 ELPA_DIR=${ELPA_DIR:-$REPO/elpa}
 TIMEOUT=${ELATE_TIMEOUT:-300}
-# Cold boots of the full-config harness can exceed elate's fixed 30s
-# agent-startup window (it copies elpa into the sandbox during init);
-# one retry lands on a warm page cache.  A run that passes on retry is
-# reported FLAKY and still exits 0.
 RETRIES=${ELATE_RETRIES:-1}
 
 MARK=

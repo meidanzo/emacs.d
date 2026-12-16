@@ -1,8 +1,4 @@
 ;;; interactive.eld --- interactive smoke test for the real config -*- mode: emacs-lisp; -*-
-;; Run with: make test-elate
-;; The session block loads tests/elate/harness.el, which copies the real
-;; config into the elate sandbox and loads it.  The steps then drive real
-;; keys through the command loop.
 
 (:name "emacs.d interactive smoke"
  :session (:ui "tty" :size "120x36" :config "init-file"

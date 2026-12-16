@@ -1,20 +1,4 @@
 ;;; manager-viewport.eld --- manager routes viewport to origin window -*- mode: emacs-lisp; -*-
-;; Run with:
-;;   make test-elate-manager-viewport
-;; The session block loads tests/elate/harness.el, which copies the real
-;; config into the elate sandbox and loads it.  The steps then drive real
-;; keys through the command loop.
-;;
-;; Regression: `agent-shell-manager-goto' runs with the manager's
-;; dedicated bottom side window selected, and `agent-shell-display-action'
-;; is `display-buffer-same-window', which refuses dedicated windows —
-;; the viewport used to land in an arbitrary fallback window.  The config
-;; records the window the manager was opened from as a window parameter
-;; ON THE MANAGER WINDOW (per-frame, dies with the window), selects it
-;; before showing the viewport, and the transient manager hides itself
-;; afterwards.  Also covers q closing the manager in evil emacs state
-;; (upstream major-mode binding) and in evil normal state (the config's
-;; evil-define-key aux binding, restoring q from evil-record-macro).
 
 (:name "agent-shell manager routes the viewport to the origin window"
  :session (:ui "tty" :size "120x36" :config "init-file"

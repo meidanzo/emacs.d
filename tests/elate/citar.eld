@@ -1,6 +1,4 @@
 ;;; citar.eld --- real bibliography workflow regression -*- mode: emacs-lisp; -*-
-;; Run with: make test-elate SCENARIO="$PWD/tests/elate/citar.eld"
-;; Uses the same isolated real-config harness as the interactive smoke test.
 
 (:name "citar LaTeX workflow"
  :session (:ui "tty" :size "120x36" :config "init-file"

@@ -1,7 +1,5 @@
 ;; emacs.d-test.el --- unit tests for redguardtoo/emacs.d -*- coding: utf-8; lexical-binding: t; -*-
 
-
-;;; Commentary:
 (require 'ert)
 (require 'cl-lib)
 (require 'rx)
@@ -11,9 +9,6 @@
 (require 'init-spelling)
 (require 'init-ai)
 
-;; Package variables used below; declared special so dynamic `let' works even
-;; when the packages are not loaded, or when init-ai was loaded from byte-code
-;; (a valueless `defvar' is dropped by the compiler).
 (defvar agent-recall-extra-transcript-dirs)
 (defvar agent-shell--state)
 (defvar agent-shell-prefer-viewport-interaction)
@@ -44,11 +39,9 @@
     (should-not (string-match-p
                  (rx (| (in " \t") bol) (? (in "\"#")) "'" (in "A-Za-z" "("))
                  doc))
-    ;; Template quoting stays intact and the heading stays its own line.
     (should (string-match-p "A wrapper for `general-def'\\." doc))
     (should (member "It has the following defaults:"
                     (split-string doc "\n")))
-    ;; Escaped quotes render back as readable quoting via describe-function.
     (should (string-match-p "normal motion visual"
                             (replace-regexp-in-string
                              "[ \t\n]+" " " (substitute-command-keys doc))))
@@ -78,8 +71,6 @@ The js2 parser is stubbed out, so this covers argument forwarding
 only, not the actual reparse."
   (let (captured)
     (with-temp-buffer
-      ;; `major-mode' is buffer-local: bind it inside the temp buffer, an
-      ;; outer `let' would be shadowed by the buffer's own local value.
       (setq-local major-mode 'js-mode)
       (setq buffer-file-name "data.json")
       (cl-letf (((symbol-function 'my-buffer-str) (lambda () "{}"))
@@ -106,7 +97,6 @@ only, not the actual reparse."
                    (setq seen (buffer-string))
                    'printed)))
         (should (eq (my-print-json-path) 'printed))
-        ;; No wrapper for buffers that visit no file.
         (should (equal seen "{}"))))))
 
 (ert-deftest my-print-json-path-json-wrapper-is-case-insensitive ()
@@ -164,11 +154,6 @@ only, not the actual reparse."
       (my-spell-check-buffer)
       (should (equal checked-mode "normal")))))
 
-;; wucuo 经 after-save-hook 由 auto-save-visited-mode 的 idle timer 触发,
-;; timer 回调运行在 `inhibit-quit' 为 t 的上下文, `flyspell-word' 内部
-;; 无超时的 `(accept-process-output ispell-process)' 会触发 Emacs C 层
-;; "Blocking call to accept-process-output with quit inhibited!!" 警告.
-;; init-spelling.el 用 advice 在 `flyspell-word' 外层临时允许 quit 消除它.
 (ert-deftest my-flyspell-word-with-local-quit-runs-with-quit-enabled ()
   "advice 执行期间 `inhibit-quit' 必须为 nil.
 C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
@@ -194,8 +179,6 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
                  'flyspell-word)
     (should found)))
 
-;;; Combobulate H/L/M fallback
-
 (ert-deftest my-combobulate-buffer-p-nil-outside-treesit ()
   (with-temp-buffer
     (fundamental-mode)
@@ -217,8 +200,6 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
       (my-combobulate-navigate-next-or-window-bottom 1))
     (should (eq called 'combobulate))))
 
-;;; tsx auto-mode option
-
 (ert-deftest my-treesit-tsx-option-default-keeps-existing-modes ()
   (let ((auto-mode-alist '(("\\.tsx\\'" . web-mode)))
         (my-treesit-prefer-tsx-mode nil))
@@ -235,8 +216,6 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
       (my-treesit-remap-tsx-mode))
     (should (eq (cdr (assoc "\\.[jt]sx\\'" auto-mode-alist))
                 'tsx-ts-mode))))
-
-;;; agent-recall
 
 (ert-deftest my-agent-recall-index-lives-under-cache ()
   "The transcript index must not be written inside `~/.emacs.d'."
@@ -287,8 +266,6 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
              (lambda () '("*.md" "*.org"))))
     (should (equal (my-agent-recall--consult-globs)
                    "--glob \"*.md\" --glob \"*.org\""))))
-
-;;; agent-shell helpers
 
 (ert-deftest my-agent-shell-clipboard-image-handler-configured ()
   "Loading agent-shell filters its handlers for the display server."
@@ -392,8 +369,6 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
     (should-not (plist-get props 'face))
     (should-not (plist-get props 'font-lock-face)))
   (should-not (my/agent-shell-attention--props-without-face "")))
-
-;;; agent-shell viewport navigation
 
 (ert-deftest my-agent-shell-goto-viewport-reuses-existing-without-compose ()
   "Display an existing viewport as-is instead of routing through compose."
@@ -623,12 +598,6 @@ before the delimiter line; the advice must not pull it forward."
   (should (advice-member-p 'my/agent-shell-goto-last-interaction
                            'agent-shell-goto-last-interaction)))
 
-;;; agent-shell manager 窗口路由
-;; manager 是底部 dedicated 侧窗; 从列表 RET 进会话时, viewport 应替换
-;; "打开 manager 前所在的窗口"(origin), 而不是因 same-window 被 dedicated
-;; 拒绝而随机落点.  origin 记录在 manager 窗口自己的 window-parameter 上:
-;; 每帧的 manager 各记各的, 记录随窗口关闭自然消亡.
-
 (defun my-test-reset-window-params (window)
   "Clear window parameters the manager routing tests set on WINDOW.
 `set-window-configuration' does not restore parameters of windows that
@@ -654,7 +623,6 @@ so an upstream rename cannot silently disable it."
           (select-window origin)
           (my/agent-shell-manager--record-origin
            (lambda ()
-             ;; 模拟 toggle 的 show 路径: manager buffer 上屏并被选中.
              (set-window-buffer manager mgr-buf)
              (select-window manager)))
           (should (eq (window-parameter manager 'my/agent-shell-manager-origin)
@@ -678,7 +646,6 @@ so an upstream rename cannot silently disable it."
           (select-window manager)
           (my/agent-shell-manager--record-origin
            (lambda () (delete-window manager)))
-          ;; 隐藏后选中的窗口不是 manager, 不应在它身上留下记录.
           (should-not (window-parameter (selected-window)
                                         'my/agent-shell-manager-origin)))
       (set-window-configuration wc)
@@ -701,7 +668,6 @@ so an upstream rename cannot silently disable it."
           (set-window-buffer manager mgr-buf)
           (set-window-parameter manager 'my/agent-shell-manager-origin w2)
           (select-window manager)
-          ;; window-list 顺序里 w1 在前; 记录的 origin w2 必须胜出.
           (should (eq (my/agent-shell-manager--target-window) w2)))
       (set-window-configuration wc)
       (kill-buffer mgr-buf))))
@@ -790,7 +756,6 @@ so an upstream rename cannot silently disable it."
             (setq major-mode 'agent-shell-manager-mode))
           (set-window-buffer manager mgr-buf)
           (select-window manager)
-          ;; 无 origin 记录; w1 dedicated 须跳过, 落到 w2.
           (should (eq (my/agent-shell-manager--target-window) w2)))
       (set-window-configuration wc)
       (my-test-reset-window-params w1)
@@ -835,9 +800,6 @@ fallback window."
           (set-window-parameter manager 'window-side 'bottom)
           (with-current-buffer mgr-buf
             (setq major-mode 'agent-shell-manager-mode)
-            ;; `tabulated-list-get-id' 是 define-inline: 字节编译路径里被
-            ;; 内联成 point 处的 `tabulated-list-id' 文本属性读取, cl-letf
-            ;; 换不掉; 用真实机制喂行数据, 解释/编译两条路径行为一致.
             (insert "row")
             (put-text-property 1 4 'tabulated-list-id shell)
             (goto-char 1))
@@ -849,7 +811,6 @@ fallback window."
                        (lambda (_buffer) (setq seen (selected-window))))
                       ((symbol-function 'agent-shell-manager--hide-window)
                        (lambda () (setq hide-called t))))
-              ;; 真实调用发生在 manager buffer 内; point 决定当前行.
               (with-current-buffer mgr-buf
                 (my/agent-shell-manager-goto-viewport
                  (lambda (&rest _args) (ert-fail "orig must not run")))))
@@ -875,7 +836,6 @@ fallback window."
           (set-window-parameter manager 'window-side 'bottom)
           (with-current-buffer mgr-buf
             (setq major-mode 'agent-shell-manager-mode)
-            ;; 同 selects-target-first: 用文本属性喂行 ID (define-inline).
             (insert "row")
             (goto-char 1))
           (set-window-buffer manager mgr-buf)
@@ -884,7 +844,6 @@ fallback window."
                      (lambda () (ert-fail "hide must not run")))
                     ((symbol-function 'my/agent-shell-goto-viewport)
                      (lambda (_buffer) (ert-fail "viewport must not run"))))
-            ;; 非 shell buffer 行: 透传.
             (let ((agent-shell-prefer-viewport-interaction t))
               (with-current-buffer mgr-buf
                 (put-text-property 1 4 'tabulated-list-id plain)
@@ -892,7 +851,6 @@ fallback window."
                       (my/agent-shell-manager-goto-viewport
                        (lambda (&rest _args) 'orig-result))))
               (should (eq orig-ran 'orig-result)))
-            ;; 偏好关闭: shell buffer 也透传.
             (let ((agent-shell-prefer-viewport-interaction nil))
               (with-current-buffer mgr-buf
                 (put-text-property 1 4 'tabulated-list-id shell)
@@ -923,15 +881,11 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
   (require 'agent-shell)
   (require 'agent-shell-manager)
   (with-temp-buffer
-    ;; mode body 会挂 2s 刷新 timer; kill-buffer-hook 在 with-temp-buffer
-    ;; 结束时取消它, 不会泄漏到后续测试.
     (agent-shell-manager-mode)
     (unless evil-local-mode
       (evil-local-mode 1))
     (evil-normal-state)
     (should (eq (key-binding (kbd "q")) #'quit-window))))
-
-;;; agent-shell-permission-transient viewport 支持
 
 (ert-deftest my-agent-shell-permission-transient-viewport-window-gates ()
   "Return the viewport window only for a live shell with the preference on."
@@ -942,7 +896,6 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
     (unwind-protect
         (progn
           (with-current-buffer shell (setq major-mode 'agent-shell-mode))
-          ;; No viewport on screen yet (not even displayed).
           (should-not (my/agent-shell-permission-transient--viewport-window
                        shell))
           (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
@@ -953,11 +906,9 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
             (setq window (my/agent-shell-permission-transient--viewport-window
                           shell))
             (should (eq window 'fake-window))
-            ;; Preference off: never reroute, mirroring upstream behaviour.
             (setq agent-shell-prefer-viewport-interaction nil)
             (should-not
              (my/agent-shell-permission-transient--viewport-window shell))
-            ;; Not an agent-shell buffer: no reroute either.
             (setq agent-shell-prefer-viewport-interaction t)
             (with-current-buffer shell (setq major-mode 'fundamental-mode))
             (should-not
@@ -973,9 +924,6 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
     (unwind-protect
         (progn
           (with-current-buffer shell (setq major-mode 'agent-shell-mode))
-          ;; 用真实 request struct 喂数据: 槽访问器 --request-shell-buffer
-          ;; 在编译期被内联 (init-ai 的 eval-when-compile 加载了本包),
-          ;; cl-letf 打桩会被绕过, 故不能再用符号 mock + 打桩访问器.
           (let ((agent-shell-permission-transient--current
                  (agent-shell-permission-transient--request-create
                   :shell-buffer shell)))
@@ -986,16 +934,13 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
                          (cond ((eq buffer viewport) 'viewport-window)
                                ((eq buffer shell) 'shell-window)
                                (t nil)))))
-              ;; Shell hidden (nil from ORIG), viewport on screen: reroute.
               (let ((agent-shell-prefer-viewport-interaction t))
                 (should (eq (my/agent-shell-permission-transient-target-window
                              (lambda () nil))
                             'viewport-window)))
-              ;; Preference off: ORIG's nil passes through untouched.
               (let ((agent-shell-prefer-viewport-interaction nil))
                 (should-not (my/agent-shell-permission-transient-target-window
                              (lambda () nil))))
-              ;; Shell itself displayed: ORIG wins, no viewport detour.
               (let ((agent-shell-prefer-viewport-interaction t))
                 (should (eq (my/agent-shell-permission-transient-target-window
                              (lambda () 'shell-window))
@@ -1017,16 +962,10 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
   (should (advice-member-p 'my/agent-shell-permission-transient-notify
                            'agent-shell-permission-transient--responder)))
 
-;;; 外部 CLI 会话转录导入
-
 (ert-deftest my-agent-shell-transcript-export-command-resolves ()
   "The export command points at a real script next to app_config."
   (should (file-exists-p (nth 1 my-agent-shell-transcript-export-command))))
 
-;; 导出必须走异步 `make-process': 同步 `process-file-shell-command' 会在
-;; dashboard 渲染路径上阻塞 Emacs 数秒 (全量读取外部 CLI 会话存储).
-;; 每个测试都把同步入口 stub 成报错, 既防旧实现误跑真实导出, 也让
-;; "只用异步" 成为可断言的契约.
 (defun my-test-export-process-stub (counter)
   "Return a `make-process' stub counting launches into COUNTER.
 The stub returns nil (no live process), so the in-flight guard never
@@ -1044,10 +983,8 @@ suppresses a launch the throttle would allow."
                (lambda (&rest _) (error "blocking export"))))
       (my/agent-shell-transcript-export-refresh)
       (should (= (car runs) 0))
-      ;; force bypasses the throttle
       (my/agent-shell-transcript-export-refresh 'force)
       (should (= (car runs) 1))
-      ;; after resetting the timestamp a plain refresh runs again
       (setq my-agent-shell-transcript-export-last-run 0)
       (my/agent-shell-transcript-export-refresh)
       (should (= (car runs) 2)))))
@@ -1180,8 +1117,6 @@ suppresses a launch the throttle would allow."
             (should (equal (plist-get session :agent) "claude"))
             (should (equal (plist-get session :cwd) "/tmp/proj"))))
       (delete-file file))))
-
-;;; agent-shell dashboard parsers
 
 (defun my-test-with-transcript-file (content fn)
   "Write CONTENT to a temporary file, call FN with it, then delete it."
@@ -1332,8 +1267,6 @@ suppresses a launch the throttle would allow."
     (should (equal (my/agent-shell-org-transcript-add-session-id header)
                    header))))
 
-;;; gptel and agent-shell integration helpers
-
 (ert-deftest my-gptel-add-project-context-uses-git-root ()
   "Add the dominating Git root and do nothing outside a Git project."
   (let* ((root (file-name-as-directory (make-temp-file "my-gptel-" t)))
@@ -1347,8 +1280,6 @@ suppresses a launch the throttle would allow."
                      (lambda (file) (setq added file)))
                     ((symbol-function 'message) (lambda (&rest _args) nil)))
             (my-gptel-add-project-context)
-            ;; `locate-dominating-file' abbreviates paths under `~'
-            ;; (see its implementation), so compare expanded names.
             (should (equal (directory-file-name (expand-file-name added))
                            (directory-file-name (expand-file-name root))))
             (setq added nil)
@@ -1404,8 +1335,6 @@ suppresses a launch the throttle would allow."
       (setq agent-shell-gc-poll-interval 120)
       (my/agent-shell-gc-enable)
       (should (equal (nreverse calls) '(-1 1))))))
-
-;;; agent-shell-dashboard 快捷键
 
 (ert-deftest my-agent-shell-dashboard-keybindings ()
   "Bind the dashboard to the chosen evil and emacs-state keys."
@@ -1469,15 +1398,12 @@ The previous-buffer switch must not fire."
         (my-agent-shell-dashboard))
       (should (equal (nreverse calls) '(agent-shell dashboard))))))
 
-;;; agent-shell viewport 快捷键
-
 (ert-deftest my-agent-shell-viewport-evil-normal-keybindings ()
   "Viewport view mode keys survive Evil's normal-state keymap.
 The package binds them in its major-mode map, but Evil's normal
 state takes precedence; the config restores the ones shadowed."
   (require 'agent-shell)
   (with-temp-buffer
-    ;; The mode's header update needs a shell buffer; keybindings do not.
     (cl-letf (((symbol-function 'agent-shell-viewport--update-header)
                #'ignore))
       (agent-shell-viewport-view-mode))
@@ -1497,14 +1423,6 @@ state takes precedence; the config restores the ones shadowed."
                        ("q" . bury-buffer)))
       (should (eq (key-binding (kbd (car binding)))
                   (cdr binding))))))
-
-;; --- require-package / partial-install hardening (init-elpa.el) ---
-;; A truncated tar download can leave a package dir with -pkg.el but no
-;; -autoloads.el; `package-installed-p' then skips it while
-;; `package-quickstart-refresh' aborts on the missing autoloads, breaking
-;; every later install.  These tests pin the cleanup + retry behaviour.
-;; The functions under test are defined by init-elpa.el, loaded by init.el
-;; before this file (see the `make test' entry).
 
 (ert-deftest my-package-partial-dir-p-detects-missing-autoloads ()
   "A dir with -pkg.el but no -autoloads.el is partial; others are not."
@@ -1600,14 +1518,6 @@ on it would signal \"Opening directory\" and abort init."
           (should-not (file-directory-p (expand-file-name "foo-1.0" tmp))))
       (delete-directory tmp t))))
 
-;; --- `my-package-quickstart-ensure' (init-elpa.el) ---
-;; Enabling `package-quickstart' during the bulk install made every
-;; install pay a full `package-quickstart-refresh' (rebuild + byte-compile
-;; + a second `package-initialize' that warns in daemons).  The flag is
-;; now enabled once, after all installs.  These tests pin the one-shot
-;; enable/create-file/no-redundant-refresh behaviour and the .elc repair
-;; (a source-only file means the last refresh was interrupted).
-
 (defun my-package-quickstart-test-write-both ()
   "Write both quickstart files, mirroring a successful refresh."
   (write-region "" nil package-quickstart-file)
@@ -1633,7 +1543,6 @@ on it would signal \"Opening directory\" and abort init."
           (should (= refreshes 1))
           (should (file-exists-p package-quickstart-file))
           (should (file-exists-p (concat package-quickstart-file "c")))
-          ;; Idempotent: the second call neither refreshes nor re-creates.
           (delete-file package-quickstart-file)
           (delete-file (concat package-quickstart-file "c"))
           (my-package-quickstart-ensure)
@@ -1693,13 +1602,8 @@ on it would signal \"Opening directory\" and abort init."
             (my-package-quickstart-ensure))
           (should (eq package-quickstart nil))
           (should (= refreshes 0))
-          ;; The platform check short-circuits before the one-shot guard
-          ;; is set; that is fine because the platform defconsts never
-          ;; change within a session, so repeated calls stay no-ops.
           (should-not my-package-quickstart-ensured))
       (delete-directory tmp t))))
-
-;;; Citar bibliography workflow
 
 (ert-deftest my-citar-latex-insert-citation-without-prompts ()
   "Citar inserts comma-separated keys in an unadorned \\cite command."

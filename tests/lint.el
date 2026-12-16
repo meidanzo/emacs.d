@@ -1,16 +1,5 @@
 ;;; lint.el --- executable checks for ~/.emacs.d CLAUDE.md rules -*- lexical-binding: t -*-
 
-;;; Commentary:
-;; Static lint suite, run by `make lint':
-;;   emacs --batch -Q -l tests/lint.el -f ert-run-tests-batch-and-exit
-;;
-;; Each ERT test converts one checkable rule from CLAUDE.md into an
-;; executable check.  The corpus constants below define which files
-;; each check covers; all paths are relative to the repository root
-;; (the parent of this file's tests/ directory).
-
-;;; Code:
-
 (require 'cl-lib)
 (require 'ert)
 (require 'checkdoc)
@@ -57,8 +46,8 @@ end of the buffer closes it), so the comment state is ignored."
         (end-of-file
          (syntax-propertize (point-max))
          (let ((state (syntax-ppss)))
-           (when (or (> (nth 0 state) 0)   ; paren depth
-                     (nth 3 state))        ; inside string
+           (when (or (> (nth 0 state) 0)
+                     (nth 3 state))
              (error "Unclosed form or string at end of %s" file)))))
       (nreverse forms))))
 
@@ -192,8 +181,6 @@ newer than the running one."
                          unresolved)))))
             (`require
              (let* ((feat (cadr form))
-                    ;; (require 'foo) reads as (require (quote foo));
-                    ;; (require foo) reads as (require foo).
                     (name (cond ((symbolp feat) feat)
                                 ((and (consp feat)
                                       (eq (car feat) 'quote)
@@ -289,8 +276,6 @@ symbol key, conflict when the same target+where repeats)."
                             (if (eq (car form) 'global-set-key)
                                 (caddr form)
                               (cadddr form))))
-                      ;; global-set-key is sugar for
-                      ;; (define-key global-map ...): same bucket.
                       (map (if (eq (car form) 'global-set-key)
                                'global-map
                              (cadr form))))
@@ -302,8 +287,6 @@ symbol key, conflict when the same target+where repeats)."
                                 (prin1-to-string key))
                         file (symbol-name cmd)))))
               (`evil-define-key
-               ;; (evil-define-key STATE MAP KEY CMD ...): same key on
-               ;; different state/map is normal; bucket by both.
                (let ((i 3) (n (length form))
                      (state (cadr form))
                      (map (caddr form)))
@@ -340,9 +323,6 @@ symbol key, conflict when the same target+where repeats)."
                             file (symbol-name cmd))))
                    (setq i (1+ i)))))
               (`advice-add
-               ;; Conflict only when the same target+where pair repeats;
-               ;; advising one function with different where keywords is
-               ;; legitimate.  key = (fn . where).
                (let ((fn (lint-dup-quoted-symbol (cadr form)))
                      (where (lint-dup-quoted-symbol (caddr form))))
                  (when (and (symbolp fn) (symbolp where))
@@ -422,4 +402,3 @@ Covers the CLAUDE.md rule that test scripts go in tests/."
                           violations "\n"))))))
 
 (provide 'lint)
-;;; lint.el ends here

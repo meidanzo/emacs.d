@@ -1,17 +1,4 @@
 ;;; permission-viewport.eld --- permission transient in viewport -*- mode: emacs-lisp; -*-
-;; Run with:
-;;   make test-elate-permission-viewport
-;; The session block loads tests/elate/harness.el, which copies the real
-;; config into the elate sandbox and loads it.  The steps then drive real
-;; keys through the command loop.
-;;
-;; Regression: agent-shell-permission-transient anchors the permission
-;; menu on the shell buffer's window (`--target-window').  Under
-;; `agent-shell-prefer-viewport-interaction' the shell stays hidden, so
-;; the automatic popup never fired and `agent-shell-permission-transient-menu'
-;; raised "Select the requesting agent-shell window".  The config reroutes
-;; the target to the session's on-screen viewport and binds C-c C-q in the
-;; viewport keymaps.
 
 (:name "agent-shell permission transient in viewport"
  :session (:ui "tty" :size "120x36" :config "init-file"
@@ -41,8 +28,6 @@ lifecycle subscriptions, current request).")
                                 (list :mode-line-name \"Mock\"
                                       :buffer-name \"Mock\")
                                 :client nil))
-              ;; view-mode's header walks the shell history, which needs
-              ;; the shell-maker config the real shells carry.
               (setq-local shell-maker--config
                           (make-shell-maker-config
                            :name \"agent\"
