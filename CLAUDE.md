@@ -69,9 +69,11 @@
 
 ## 4. 代码审查
 
-本节是审查方（/code-review、codex 或独立复审子代理）的项目附加约束：
-审查方看不到本文件，调用审查时必须把本节相关条目显式传给审查方；
-审查工具与模型选择见全局 CLAUDE.md 路由表。
+本节是审查方（/code-review、codex/ltcodex 或独立复审子代理）的项目附加约束。
+可见性按通道而定：Claude Code 的 /code-review、普通子代理与 fork 启动时
+均加载本文件（Explore/Plan 类内置只读代理不加载）；codex/ltcodex 只读
+AGENTS.md，看不到本文件。对看不到本文件的通道，调用审查时必须把本节
+相关条目显式传给审查方；审查工具与模型选择见全局 CLAUDE.md 路由表。
 
 - 审查 Emacs 配置时用隔离 daemon（`make test-matrix`）或 elate 验证，
   避免污染用户活会话；需要交互行为（键、minibuffer、transient）时用 elate。
@@ -107,7 +109,7 @@
 - Emacs 的测试脚本放入该项目的 tests 目录。~/.emacs.d 项目即
   ~/.emacs.d/tests（位置由 `make lint` 强制）。
 - 同时更新 Makefile、测试入口等相关文件。
-- 交互式测试脚本（elate 场景等）不放进 Hook 自动执行；
+- 交互式测试脚本（elate 场景等）不放进 git hook 自动执行；
   pre-commit 只跑批处理 make test。
 - elate 沙箱：`tests/elate/harness.el` 把真实配置和 elpa 复制到 sandbox
   HOME；`make test-elate` 运行后检查真实 elpa 未被修改。
