@@ -922,23 +922,29 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
    "te" 'js2-mode-toggle-element
    "tf" 'js2-mode-toggle-hide-functions))
 
-(with-eval-after-load 'org-mode
-  (general-create-definer my-org-leader-def
-    :prefix ";"
-    :non-normal-prefix "M-;"
-    :states '(normal motion visual)
-    :keymaps 'org-mode-map)
+;; definer 宏在顶层创建, 编译期即可供下方调用宏展开 (原因见 tex 处注释).
+(general-create-definer my-org-leader-def
+  :prefix ";"
+  :non-normal-prefix "M-;"
+  :states '(normal motion visual)
+  :keymaps 'org-mode-map)
 
+;; org.el 只 (provide 'org), 没有 org-mode feature; 用 'org-mode 永不触发.
+(with-eval-after-load 'org
   (my-org-leader-def
    "f" 'my-navigate-in-pdf
    "g" 'my-open-pdf-goto-page))
 
-(with-eval-after-load 'tex
-  (general-create-definer my-tex-comma-leader-def
-    :prefix ","
-    :states '(normal visual visual-line visual-block)
-    :keymaps 'TeX-mode-map)
+;; definer 宏必须在顶层创建: 字节编译本文件时宏已定义, 下方
+;; with-eval-after-load 体内的调用才能正常宏展开. 若创建与使用同在一个
+;; eval-after-load 体里, 编译期宏尚不存在, 调用会被编成函数调用, 以 .elc
+;; 加载时 tex 一加载即报 invalid-function (只有源码加载才碰巧可用).
+(general-create-definer my-tex-comma-leader-def
+  :prefix ","
+  :states '(normal visual visual-line visual-block)
+  :keymaps 'TeX-mode-map)
 
+(with-eval-after-load 'tex
   (my-tex-comma-leader-def
     "cm" 'TeX-command-master
     "ca" 'TeX-command-run-all

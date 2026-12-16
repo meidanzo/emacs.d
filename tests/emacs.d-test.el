@@ -847,35 +847,39 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
 
 (ert-deftest my-agent-shell-permission-transient-target-window-falls-back ()
   "Reroute the target window to the viewport when the shell has none."
-  (let ((agent-shell-permission-transient--current 'request)
-        (shell (generate-new-buffer " *test-shell*"))
+  (require 'agent-shell-permission-transient)
+  (let ((shell (generate-new-buffer " *test-shell*"))
         (viewport (generate-new-buffer " *test-viewport*")))
     (unwind-protect
         (progn
           (with-current-buffer shell (setq major-mode 'agent-shell-mode))
-          (cl-letf (((symbol-function 'agent-shell-permission-transient--request-shell-buffer)
-                     (lambda (_request) shell))
-                    ((symbol-function 'agent-shell-viewport--buffer)
-                     (lambda (&rest _args) viewport))
-                    ((symbol-function 'get-buffer-window)
-                     (lambda (buffer &optional _frame)
-                       (cond ((eq buffer viewport) 'viewport-window)
-                             ((eq buffer shell) 'shell-window)
-                             (t nil)))))
-            ;; Shell hidden (nil from ORIG), viewport on screen: reroute.
-            (let ((agent-shell-prefer-viewport-interaction t))
-              (should (eq (my/agent-shell-permission-transient-target-window
-                           (lambda () nil))
-                          'viewport-window)))
-            ;; Preference off: ORIG's nil passes through untouched.
-            (let ((agent-shell-prefer-viewport-interaction nil))
-              (should-not (my/agent-shell-permission-transient-target-window
-                           (lambda () nil))))
-            ;; Shell itself displayed: ORIG wins, no viewport detour.
-            (let ((agent-shell-prefer-viewport-interaction t))
-              (should (eq (my/agent-shell-permission-transient-target-window
-                           (lambda () 'shell-window))
-                          'shell-window)))))
+          ;; 用真实 request struct 喂数据: 槽访问器 --request-shell-buffer
+          ;; 在编译期被内联 (init-ai 的 eval-when-compile 加载了本包),
+          ;; cl-letf 打桩会被绕过, 故不能再用符号 mock + 打桩访问器.
+          (let ((agent-shell-permission-transient--current
+                 (agent-shell-permission-transient--request-create
+                  :shell-buffer shell)))
+            (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
+                       (lambda (&rest _args) viewport))
+                      ((symbol-function 'get-buffer-window)
+                       (lambda (buffer &optional _frame)
+                         (cond ((eq buffer viewport) 'viewport-window)
+                               ((eq buffer shell) 'shell-window)
+                               (t nil)))))
+              ;; Shell hidden (nil from ORIG), viewport on screen: reroute.
+              (let ((agent-shell-prefer-viewport-interaction t))
+                (should (eq (my/agent-shell-permission-transient-target-window
+                             (lambda () nil))
+                            'viewport-window)))
+              ;; Preference off: ORIG's nil passes through untouched.
+              (let ((agent-shell-prefer-viewport-interaction nil))
+                (should-not (my/agent-shell-permission-transient-target-window
+                             (lambda () nil))))
+              ;; Shell itself displayed: ORIG wins, no viewport detour.
+              (let ((agent-shell-prefer-viewport-interaction t))
+                (should (eq (my/agent-shell-permission-transient-target-window
+                             (lambda () 'shell-window))
+                            'shell-window))))))
       (kill-buffer shell)
       (kill-buffer viewport))))
 

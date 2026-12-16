@@ -10,76 +10,24 @@
 ;; 运行时 evil 已由 init-evil 加载, 此处 require 为空操作.
 (eval-and-compile (require 'evil))
 
-;; 字节编译期声明: agent-shell 全家桶运行时按需加载, 编译期符号不可见.
-;; declare-function/defvar 只让编译器认识符号, 不改变加载时机; 包升级
-;; 改名后这里会重新变成编译警告, 便于跟进. 与下方分散的同名声明互不重复.
-(declare-function agent-shell-cwd "agent-shell-project")
-(declare-function agent-shell-cycle-session-mode "agent-shell")
-(declare-function agent-shell-default-agent-config-makers "agent-shell")
-(declare-function agent-shell-help-menu "agent-shell")
-(declare-function agent-shell-interrupt "agent-shell")
-(declare-function agent-shell--make-acp-client "agent-shell")
-(declare-function agent-shell-make-environment-variables "agent-shell")
-(declare-function agent-shell-next-item "agent-shell")
-(declare-function agent-shell-other-buffer "agent-shell")
-(declare-function agent-shell-quote-region "agent-shell")
-(declare-function agent-shell-set-session-config-option "agent-shell")
-(declare-function agent-shell-set-session-mode "agent-shell")
-(declare-function agent-shell-set-session-model "agent-shell")
-(declare-function agent-shell-set-session-thought-level "agent-shell")
-(declare-function agent-shell-anthropic-make-authentication "agent-shell-anthropic")
-(declare-function agent-shell-openai-make-authentication "agent-shell-openai")
-(declare-function agent-shell-opencode-make-authentication "agent-shell-opencode")
-(declare-function agent-shell-markdown-image-scale-increase "agent-shell-markdown")
-(declare-function agent-shell-markdown-image-scale-decrease "agent-shell-markdown")
-(declare-function agent-shell-manager--hide-window "agent-shell-manager")
-(declare-function agent-shell-dashboard-excerpt-tail "agent-shell-dashboard")
-(declare-function agent-shell-dashboard--buffer-at-point "agent-shell-dashboard")
-(declare-function agent-shell-dashboard--install-hooks "agent-shell-dashboard")
-(declare-function agent-shell-dashboard-refresh "agent-shell-dashboard")
-(declare-function agent-shell-attention-notify-default "agent-shell-attention")
-(declare-function agent-shell-attention-render-active "agent-shell-attention")
-(declare-function agent-shell-resume-session "agent-shell")
-(declare-function agent-recall--file-patterns "agent-recall")
-(declare-function agent-shell-viewport-reply "agent-shell-viewport")
-(declare-function agent-shell-viewport-quote-reply "agent-shell-viewport")
-(declare-function agent-shell-viewport-next-item "agent-shell-viewport")
-(declare-function agent-shell-viewport-interrupt "agent-shell-viewport")
-(declare-function agent-shell-viewport-help-menu "agent-shell-viewport")
-(declare-function agent-shell-viewport-compose-send "agent-shell-viewport")
-(declare-function agent-shell-viewport-compose-cancel "agent-shell-viewport")
-(declare-function agent-shell-viewport-compose-help-menu "agent-shell-viewport")
-(declare-function agent-shell-viewport-compose-peek-last "agent-shell-viewport")
-(declare-function agent-shell-viewport-cycle-session-mode "agent-shell-viewport")
-(declare-function agent-shell-viewport-set-session-mode "agent-shell-viewport")
-(declare-function agent-shell-viewport-set-session-model "agent-shell-viewport")
-(declare-function agent-shell-viewport-set-session-thought-level "agent-shell-viewport")
-
-(defvar acp-logging-enabled)
-(defvar agent-shell-mode-map)
-(defvar agent-shell-manager-mode-map)
-(defvar agent-shell-agent-configs)
-(defvar agent-shell-anthropic-authentication)
-(defvar agent-shell-anthropic-claude-environment)
-(defvar agent-shell-clipboard-image-handlers)
-(defvar agent-shell-command-completion-enabled)
-(defvar agent-shell-dot-subdir-function)
-(defvar agent-shell-file-completion-enabled)
-(defvar agent-shell-markdown-table-use-unicode-borders)
-(defvar agent-shell-omp-acp-command)
-(defvar agent-shell-openai-authentication)
-(defvar agent-shell-openai-codex-environment)
-(defvar agent-shell-opencode-acp-command)
-(defvar agent-shell-opencode-authentication)
-(defvar agent-shell-opencode-default-model-id)
-(defvar agent-shell-prefer-viewport-interaction)
-(defvar agent-shell-session-restore-verbosity)
-(defvar agent-shell-session-strategy)
-(defvar agent-shell-show-usage-at-turn-end)
-(defvar agent-shell-viewport-edit-mode-map)
-(defvar agent-shell-viewport-view-mode-map)
-(defvar agent-shell-dashboard-recent-sessions-count)
-(defvar agent-shell-dashboard-buffer-name)
+;; 字节编译期加载 agent-shell 全家桶: 本文件对它们全部懒加载, 编译期符号
+;; 不可见, `with-eval-after-load' 体内的引用会报 free variable / unknown
+;; function 警告. `eval-when-compile' 只在编译进程里执行, 解释加载 .el 或
+;; 加载 .elc 时都跳过, 懒加载语义不变; 以此取代此前遍布本文件的逐符号
+;; declare-function/defvar.
+;; 清单覆盖本文件引用到的全部库: agent-shell 依赖 shell-maker 与 acp
+;; (require 时自动带入), 其余为 agent-shell 子库或独立扩展包.
+;; 包升级删改符号后, 引用处会重新出现编译警告 (tests/bytecompile-baseline
+;; 的只减不增棘轮兜底), 便于跟进.
+(eval-when-compile
+  (dolist (lib '(agent-shell agent-shell-project agent-shell-viewport
+                 agent-shell-completion agent-shell-anthropic agent-shell-openai
+                 agent-shell-opencode agent-shell-markdown agent-shell-omp
+                 agent-shell-manager agent-shell-dashboard
+                 agent-shell-attention agent-shell-links
+                 agent-shell-permission-transient agent-recall
+                 shell-maker acp bookmark))
+    (require lib)))
 
 (defun my-gptel-mode-setup ()
   "Setup of gptel."
@@ -359,14 +307,6 @@
 ;; 的 Switch to shell 按钮、`agent-shell--insert-to-shell-buffer' 等).
 ;; 注意: 依赖的 viewport 入口是包内 double-hyphen API, 上游改名时需跟进.
 
-(declare-function agent-shell--display-buffer "agent-shell")
-(declare-function agent-shell-subscribe-to "agent-shell")
-(declare-function agent-shell--preserving-display-override "agent-shell")
-(declare-function agent-shell--shell-buffer "agent-shell")
-(declare-function agent-shell-viewport--buffer "agent-shell-viewport")
-(declare-function agent-shell-viewport-view-last "agent-shell-viewport")
-(declare-function shell-maker-history-position "shell-maker")
-
 (defun my/agent-shell-shell-buffer-p (buffer)
   "Return non-nil when BUFFER is a live `agent-shell-mode' shell buffer."
   (and (buffer-live-p buffer)
@@ -571,14 +511,6 @@ leave the display to `my/agent-shell-goto-viewport'."
 
 ;;; agent-shell-links: 会话书签与 Org 链接 (个人 fork)
 ;; 仓库: https://github.com/meidanzo/agent-shell-links.el
-;; agent-shell-viewport 可能晚于 links 加载, 先声明以免字节编译警告.
-(declare-function agent-shell-viewport--shell-buffer "agent-shell-viewport")
-(declare-function agent-shell-links--current-session "agent-shell-links")
-(declare-function agent-shell-links-bookmark-make-record "agent-shell-links")
-(declare-function bookmark-make-record-default "bookmark")
-(defvar agent-shell-viewport-view-mode-hook)
-(defvar agent-shell-viewport-edit-mode-hook)
-
 (defun my/agent-shell-links-current-session (orig &rest args)
   "Advice for `agent-shell-links--current-session'.
 Call ORIG with ARGS in the shell buffer when the current buffer is a
@@ -646,11 +578,6 @@ viewport behaves exactly as it would without this configuration."
                      subdir)))
 (with-eval-after-load 'agent-shell
   (setq agent-shell-dot-subdir-function #'my/agent-shell-dot-subdir))
-
-;; reply 快捷键在 agent-shell 加载前绑定, 声明命令以免 byte-compile 警告.
-(declare-function agent-shell-viewport-reply-more "agent-shell-viewport")
-(declare-function agent-shell-viewport-reply-again "agent-shell-viewport")
-(declare-function agent-shell-viewport-reply-continue "agent-shell-viewport")
 
 ;;; agent-shell 键位 (migrated from ~/.custom.el)
 ;; evil 的 normal/visual 态按键优先于 major-mode map, 会遮蔽包自带的 TAB/r/R/+/-/q
@@ -780,16 +707,6 @@ viewport behaves exactly as it would without this configuration."
   ;; Set up the built-in Emacs tools
   (claude-code-ide-emacs-tools-setup))
 
-
-;; agent-shell-permission-transient 尚未加载, 先声明符号以免字节编译警告.
-(declare-function agent-shell-permission-transient--find
-                  "agent-shell-permission-transient")
-(declare-function agent-shell-permission-transient--request-shell-buffer
-                  "agent-shell-permission-transient")
-(declare-function agent-shell--emit-event "agent-shell")
-(declare-function agent-shell--start-idle-timer "agent-shell")
-(defvar agent-shell--state)
-(defvar agent-shell-permission-transient--current)
 
 (defun my/agent-shell-permission-transient-notify (orig permission)
   "Advice for the transient's permission responder.
@@ -926,10 +843,6 @@ when the preference is off, keeping upstream behaviour unchanged."
         (setq props (plist-put props (car plist) (cadr plist))))
       (setq plist (cddr plist)))
     props))
-
-;; agent-shell-attention 尚未加载, 先声明变量以免字节编译警告.
-(defvar agent-shell-attention-show-zeros)
-(defvar agent-shell-attention-active-lighter)
 
 (defun my/agent-shell-attention-render (pending active)
   "替代 `agent-shell-attention-render-active'：PENDING 红色，ACTIVE 黄色。
@@ -1486,12 +1399,6 @@ interval it was created with.  So leave a running mode alone unless
                #'my/agent-shell-gc-protect-viewport)
   ;; 重复加载本文件时不再叠加 sweep 定时器; 轮询间隔或存储文件改了才会重启.
   (my/agent-shell-gc-enable))
-
-;; agent-recall 尚未加载, 先声明变量以免字节编译警告.
-(defvar agent-recall-extra-transcript-dirs)
-(defvar agent-recall-index-file)
-(defvar agent-recall-search-function)
-(defvar agent-recall-browse-sort)
 
 (defun my-agent-recall--cache-transcript-dirs (&optional root)
   "Return agent-recall entries for agent-shell's cached transcripts.

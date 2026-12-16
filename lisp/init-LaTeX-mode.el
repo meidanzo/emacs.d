@@ -48,72 +48,21 @@
 
 ;;; Code:
 
-;; 字节编译期声明: 下列变量由 AUCTeX/RefTeX/CDLaTeX/preview/evil-tex 等
-;; 包在运行时定义 (defcustom/defvar), 本文件的 setq 全部在 (my-ensure ...)
-;; 之后执行, 时机安全; 这里声明只为消除编译期 free variable 警告, 不改变
-;; 加载顺序. 包升级增删变量后这里会重新出现编译警告, 便于跟进.
-(defvar TeX-auto-save)
-(defvar TeX-auto-untabify)
-(defvar TeX-command-default)
-(defvar TeX-command-extra-options)
-(defvar TeX-DVI-via-PDFTeX)
-(defvar TeX-file-extensions)
-(defvar TeX-file-line-error)
-(defvar TeX-fold-env-spec-list)
-(defvar TeX-fold-macro-spec-list)
-(defvar TeX-fold-type-list)
-(defvar TeX-mode-map)
-(defvar TeX-output-dir)
-(defvar TeX-parse-self)
-(defvar TeX-PDF-mode)
-(defvar TeX-save-query)
-(defvar TeX-show-compilation)
-(defvar TeX-source-correlate-method)
-(defvar TeX-source-correlate-start-server)
-(defvar TeX-view-program-list)
-(defvar TeX-view-program-selection)
-(defvar tex--prettify-symbols-alist)
-(defvar LaTeX-fold-env-spec-list)
-(defvar LaTeX-font-list)
-(defvar LaTeX-mode-map)
-(defvar auctex-cont-latexmk-command)
-(defvar auctex-cont-latexmk-mode)
-(defvar cdlatex-command-alist)
-(defvar cdlatex-env-alist)
-(defvar cdlatex-math-modify-alist)
-(defvar cdlatex-math-symbol-alist)
-(defvar cdlatex-paired-parens)
-(defvar evil-tex-toggle-map)
-(defvar font-latex-match-reference-keywords)
-(defvar preview-auto-interval)
-(defvar preview-default-option-list)
-(defvar preview-LaTeX-command-replacements)
-(defvar preview-leave-open-previews-visible)
-(defvar preview-locating-previews-message)
-(defvar preview-pdf-color-adjust-method)
-(defvar preview-preserve-counters)
-(defvar preview-protect-point)
-(defvar reftex-enable-partial-scans)
-(defvar reftex-insert-label-flags)
-(defvar reftex-label-alist)
-(defvar reftex-label-menu-flags)
-(defvar reftex-plug-into-AUCTeX)
-(defvar reftex-ref-macro-prompt)
-(defvar reftex-ref-style-default-list)
-(defvar reftex-save-parse-info)
-(defvar reftex-toc-follow-mode)
-(defvar reftex-trust-label-prefix)
-(defvar reftex-use-multiple-selection-buffers)
-
-;; 包内函数在运行时经 (my-ensure ...) 加载; declare-function 仅供编译器检查.
-(declare-function TeX-revert-document-buffer "tex")
-(declare-function cdlatex-tab "cdlatex")
-(declare-function preview-auto-conditionally-enable "preview-auto")
-(declare-function evil-tex--overlay-replace "evil-tex")
-(declare-function evil-tex-inner-delim "evil-tex")
-(declare-function evil-tex-a-delim "evil-tex")
-(declare-function TeX-fold-buffer "tex-fold")
-(declare-function TeX-source-correlate-mode "tex")
+;; 字节编译期加载 LaTeX 全家桶: 本文件对它们全部懒加载 (运行时经 my-ensure
+;; 在钩子/eval-after-load 里加载), 编译期符号不可见, setq/调用会报 free
+;; variable / unknown function 警告. eval-when-compile 只在编译进程里执行,
+;; 解释加载 .el 或加载 .elc 时都跳过, 懒加载语义不变; 以此取代逐符号
+;; declare-function/defvar.
+;; 清单覆盖本文件引用到的全部库: AUCTeX (tex/latex/font-latex/tex-fold/
+;; preview) + 内建 tex-mode/reftex + amsreftex/cdlatex/evil-tex/preview-auto/
+;; auctex-cont-latexmk/auctex-label-numbers, 均由 init-elpa 无条件安装.
+;; 包升级删改符号后, 引用处会重新出现编译警告 (tests/bytecompile-baseline
+;; 的只减不增棘轮兜底), 便于跟进.
+(eval-when-compile
+  (dolist (lib '(tex-mode tex latex font-latex tex-fold preview
+                 reftex amsreftex cdlatex evil-tex preview-auto
+                 auctex-cont-latexmk auctex-label-numbers))
+    (require lib)))
 
 (defun my-auctex-setup ()
   "AUCTeX 配置."
@@ -644,8 +593,10 @@
         '("displaymath" "floats" "graphics" "textmath" "sections" "footnotes") ; 执行预览的环境
         preview-preserve-counters t ; 保留数学公式编号
         preview-locating-previews-message nil
-        preview-protect-point t     ; 防止光标(point)跳进预览图像内部
-        preview-leave-open-previews-visible t ; 防止预览会频繁闪烁消失
+        preview-visibility-style 'always ; 光标处预览与源码并排显示, 不遮挡光标
+        preview-keep-stale-images t ; 源变化时保留旧预览图防闪烁; 与 'always 合起来
+                                    ; 等价替代 AUCTeX 14.2 起过时的 preview-protect-point
+                                    ; 和 preview-leave-open-previews-visible
         preview-LaTeX-command-replacements '(preview-LaTeX-disable-pdfoutput)
         preview-auto-interval 0.15
 
