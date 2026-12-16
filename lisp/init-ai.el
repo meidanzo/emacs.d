@@ -573,7 +573,10 @@ viewport behaves exactly as it would without this configuration."
 
 ;;; agent-shell 键位 (migrated from ~/.custom.el)
 ;; evil 的 normal/visual 态按键优先于 major-mode map, 会遮蔽包自带的 TAB/r/R/+/-/q
-;; 等键; 用 evil-define-key 绑回 evil 状态 map(insert 态本就不被遮蔽, 不动).
+;; 等键; 用 evil-define-key 绑回 evil 状态 map.
+;; insert 态不被遮蔽, 只显式改 RET 的语义: 包默认 insert 态 RET 落到
+;; comint-send-input(经包内 remap 即 agent-shell-submit), 这里改成换行,
+;; 发送挪到 normal 态 RET, 两条要一起改.
 ;; ", c ..." leader 键只遮蔽明确列出的键(,cc ,cp ,ct), 全局 leader 其余键不受影响.
 ;; 语义注意: ,c c 在 view=中断、edit=发送; ,c s/C-c C-s 只在 agent-shell 绑定
 ;; (config-option), viewport 无对应命令; peek/cancel 只有 viewport edit 有.
@@ -584,8 +587,11 @@ viewport behaves exactly as it would without this configuration."
   (define-key agent-shell-mode-map (kbd "C-c C-h") #'agent-shell-help-menu)
   (define-key agent-shell-mode-map (kbd "C-c C-s")
               #'agent-shell-set-session-config-option)
+  ;; insert 态 RET = 换行(写多行 prompt); 回到 normal 态 RET 才发送.
+  (evil-define-key 'insert agent-shell-mode-map (kbd "RET") #'newline)
   ;; evil normal 态: 恢复被遮蔽的包自带键, 并新增 ", c ..." leader 键.
   (evil-define-key 'normal agent-shell-mode-map
+    (kbd "RET") #'comint-send-input                ; 发送(insert 态 RET 已改为换行)
     (kbd "TAB") #'agent-shell-next-item            ; 原被 evil-jump-forward 遮蔽
     "r" #'agent-shell-quote-region                 ; 原被 evil-replace 遮蔽
     (kbd ", c n") #'agent-shell-cycle-session-mode
