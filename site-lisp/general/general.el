@@ -1355,8 +1355,11 @@ different definer than `general-def'. It should not be quoted."
                            collect key
                            and collect val))
         (definer (or wrapping 'general-def)))
+    ;; Local modification (meidanzo, 2026): emit the docstring before the
+    ;; `declare' form (Emacs expects [docstring] [declare] body).  Upstream
+    ;; noctuid/general.el v0.1 emits declare first, causing "Doc string after
+    ;; declare" byte-compile warnings for every generated definer.
     `(defmacro ,name (&rest args)
-       (declare (indent defun))
        ,(let ((print-quoted t))
           (format
            "A wrapper for `%s'.
@@ -1364,6 +1367,7 @@ different definer than `general-def'. It should not be quoted."
 It has the following defaults:
 %s"
            definer defaults))
+       (declare (indent defun))
        ;; can still override keywords afterwards (first keyword takes precedence)
        `(,',definer
           ,@args ,@',defaults))))

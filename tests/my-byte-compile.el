@@ -35,6 +35,7 @@
 (require 'eacl)
 (require 'tramp)
 (require 'dired)
+(require 'doom-modeline)
 (require 'shellcop)
 (require 'fastctags)
 (require 'typewriter-mode)

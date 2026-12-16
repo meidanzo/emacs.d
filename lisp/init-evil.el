@@ -5,6 +5,9 @@
 
 ;;; Code:
 
+;; markdown-cycle 等符号编译期可见 (markdown-mode 运行时按需加载).
+(eval-when-compile (require 'markdown-mode))
+
 ;; My frequently used commands are listed here
 
 (evil-mode 1)
@@ -67,9 +70,9 @@
   (let* ((inner-name (make-symbol "inner-name"))
          (outer-name (make-symbol "outer-name")))
     `(progn
-       (evil-define-text-object ,inner-name (count &optional beg end type)
+       (evil-define-text-object ,inner-name (count &optional beg end _type)
          (evil-select-paren ,start-regex ,end-regex beg end type count nil))
-       (evil-define-text-object ,outer-name (count &optional beg end type)
+       (evil-define-text-object ,outer-name (count &optional beg end _type)
          (evil-select-paren ,start-regex ,end-regex beg end type count t))
        (define-key evil-inner-text-objects-map ,key (quote ,inner-name))
        (define-key evil-outer-text-objects-map ,key (quote ,outer-name)))))
@@ -255,7 +258,7 @@ Return nil if no path is found."
       best)))
 
 (evil-define-text-object my-evil-path-inner-text-object
-  (&optional count begin end type)
+  (&optional count _begin _end _type)
   "Select the filename of the nearest path."
   :type exclusive
 
@@ -268,7 +271,7 @@ Return nil if no path is found."
        :expanded t))))
 
 (evil-define-text-object my-evil-path-outer-text-object
-  (&optional count begin end type)
+  (&optional count _begin _end _type)
   "Select the complete nearest path."
   :type exclusive
 
@@ -309,13 +312,13 @@ COUNT BEG END TYPE INCLUSIVE is used."
             (setq found-range range)))))
     found-range))
 
-(evil-define-text-object my-evil-a-paren (count &optional beg end type)
+(evil-define-text-object my-evil-a-paren (count &optional beg end _type)
   "Select a paren."
   :extend-selection t
   (my-evil-paren-range count beg end type t))
 
-(evil-define-text-object my-evil-inner-paren (count &optional beg end type)
-  "Select 'inner' paren."
+(evil-define-text-object my-evil-inner-paren (count &optional beg end _type)
+  "Select `inner' paren."
   :extend-selection nil
   (my-evil-paren-range count beg end type nil))
 
@@ -433,12 +436,12 @@ COUNT BEG END TYPE INCLUSIVE is used."
 (general-evil-setup t)
 
 ;; {{
-(evil-define-text-object my-evil-a-statement (count &optional beg end type)
+(evil-define-text-object my-evil-a-statement (count &optional _beg _end _type)
   "Select a statement."
   (list (my-skip-white-space (line-beginning-position) 1)
         (line-end-position)))
 
-(evil-define-text-object my-evil-inner-statement (count &optional beg end type)
+(evil-define-text-object my-evil-inner-statement (count &optional _beg _end _type)
   "Select inner statement."
   (let* ((b (my-skip-white-space (line-beginning-position) 1))
          (e (line-end-position)))
@@ -471,13 +474,13 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
   (let* ((range (my-create-range inclusive)))
     (evil-range (car range) (cdr range) inclusive)))
 
-(evil-define-text-object my-evil-a-single-or-double-quote (count &optional beg end type)
+(evil-define-text-object my-evil-a-single-or-double-quote (count &optional beg end _type)
   "Select a single-quoted expression."
   :extend-selection t
   (my-text-obj-similar-font count beg end type t))
 
-(evil-define-text-object my-evil-inner-single-or-double-quote (count &optional beg end type)
-  "Select 'inner' single-quoted expression."
+(evil-define-text-object my-evil-inner-single-or-double-quote (count &optional beg end _type)
+  "Select `inner' single-quoted expression."
   :extend-selection nil
   (my-text-obj-similar-font count beg end type nil))
 
@@ -496,18 +499,21 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
   ;; tree-sitter parse has no class_specifier for the class at point, and the
   ;; fallback would silently select a distant enum instead; fail loudly.
   (setq evil-textobj-tree-sitter-use-next-if-not-within nil)
-  (define-key evil-outer-text-objects-map "d"
-    (evil-textobj-tree-sitter-get-textobj "function.outer"))
-  (define-key evil-inner-text-objects-map "d"
-    (evil-textobj-tree-sitter-get-textobj "function.inner"))
-  (define-key evil-outer-text-objects-map "c"
-    (evil-textobj-tree-sitter-get-textobj "class.outer"))
-  (define-key evil-inner-text-objects-map "c"
-    (evil-textobj-tree-sitter-get-textobj "class.inner"))
-  (define-key evil-outer-text-objects-map "a"
-    (evil-textobj-tree-sitter-get-textobj "parameter.outer"))
-  (define-key evil-inner-text-objects-map "a"
-    (evil-textobj-tree-sitter-get-textobj "parameter.inner")))
+  ;; 上游宏 evil-textobj-tree-sitter-get-textobj 展开成 (count &rest unused)
+  ;; 且不用 unused, 产生 unused-argument 警告; 根因在包内, 这里局部抑制.
+  (with-no-warnings
+    (define-key evil-outer-text-objects-map "d"
+      (evil-textobj-tree-sitter-get-textobj "function.outer"))
+    (define-key evil-inner-text-objects-map "d"
+      (evil-textobj-tree-sitter-get-textobj "function.inner"))
+    (define-key evil-outer-text-objects-map "c"
+      (evil-textobj-tree-sitter-get-textobj "class.outer"))
+    (define-key evil-inner-text-objects-map "c"
+      (evil-textobj-tree-sitter-get-textobj "class.inner"))
+    (define-key evil-outer-text-objects-map "a"
+      (evil-textobj-tree-sitter-get-textobj "parameter.outer"))
+    (define-key evil-inner-text-objects-map "a"
+      (evil-textobj-tree-sitter-get-textobj "parameter.inner"))))
 ;; }}
 
 ;; {{ use `,` as leader key

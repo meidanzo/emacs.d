@@ -15,6 +15,10 @@
 ;; 如https://github.com/DogLooksGood/emacs-rime/blob/master/README.org
 
 ;;; Code:
+
+;; grip-mode 变量编译期可见 (运行时经 with-eval-after-load 懒加载).
+(eval-when-compile (require 'grip-mode))
+
 ;; (add-hook 'markdown-mode-hook #'grip-mode)
 ;; (add-hook 'org-mode-hook #'grip-mode)
 (with-eval-after-load 'org
@@ -34,11 +38,11 @@
   ;; 使用嵌入式 webkit 进行预览
   ;; 需要 GNU Emacs >= 26，并使用 --with-xwidgets 编译
   ;; mdopen 不支持 webkit 预览
-  (setq grip-preview-use-webkit t)
+  (setq grip-preview-in-webkit t)
 
   ;; 指定用于加载预览的浏览器
   ;; 默认为 nil，表示使用系统默认浏览器
-  ;; 会遵循 grip-preview-use-webkit 设置
+  ;; 会遵循 grip-preview-in-webkit 设置
   (setq grip-url-browser "firefox")
 
   ;; 如果需要向自定义浏览器传递参数
