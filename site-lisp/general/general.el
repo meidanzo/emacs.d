@@ -1359,14 +1359,26 @@ different definer than `general-def'. It should not be quoted."
     ;; `declare' form (Emacs expects [docstring] [declare] body).  Upstream
     ;; noctuid/general.el v0.1 emits declare first, causing "Doc string after
     ;; declare" byte-compile warnings for every generated definer.
+    ;; Also escape single quotes in the generated defaults as docstring
+    ;; `\=' and fill them to 70 columns (within the 80-column docstring
+    ;; limit) so Emacs 30's docstring-style warnings do not fire for every
+    ;; generated definer.
     `(defmacro ,name (&rest args)
        ,(let ((print-quoted t))
-          (format
-           "A wrapper for `%s'.
+          (with-temp-buffer
+            (insert (format
+                     "A wrapper for `%s'.
 
 It has the following defaults:
+
 %s"
-           definer defaults))
+                     definer
+                     (replace-regexp-in-string
+                      "'" "\\\\='" (format "%S" defaults))))
+            (let ((fill-column 70)
+                  (adaptive-fill-mode nil))
+              (fill-region (point-min) (point-max)))
+            (buffer-string)))
        (declare (indent defun))
        ;; can still override keywords afterwards (first keyword takes precedence)
        `(,',definer

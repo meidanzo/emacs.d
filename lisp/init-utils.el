@@ -235,7 +235,9 @@ If HINT is empty, use symbol at point."
 
 (defvar my-media-player-extra-opts ""
   "Extra options for media player (ao or vo setup).
-For example, you can '(setq my-media-player-extra-opts \"-fs -ao alsa -vo vdpau\")'.")
+For example:
+
+  (setq my-media-player-extra-opts \"-fs -ao alsa -vo vdpau\")")
 
 (defun my-guess-media-player-path ()
   "Guess media player path."
@@ -397,8 +399,8 @@ ORIG-FUNC and ARGS are used."
 (defun my-setup-language-and-encode (language-name coding-system)
   "Set up LANGUAGE-NAME and CODING-SYSTEM at Windows.
 For example,
-- \"English\" and 'utf-16-le
-- \"Chinese-GBK\" and 'gbk"
+- \"English\" and `utf-16-le'
+- \"Chinese-GBK\" and `gbk'"
   (when (eq system-type 'windows-nt)
     ;; `set-language-environment' might reset default-input-method
     (set-language-environment language-name)
@@ -647,6 +649,8 @@ PREFIX is prepended to nested item names."
     (dolist (ff font-face-list)
       (if (my-font-face-similar-p f ff) (setq rlt t)))
     rlt))
+
+(declare-function doc-view-goto-page "doc-view" (page))
 
 (defun my-pdf-view-goto-page (page)
   "Go to pdf file's specific PAGE."

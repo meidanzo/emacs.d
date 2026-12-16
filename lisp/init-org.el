@@ -5,6 +5,17 @@
 
 ;;; Code:
 
+;; `doc-view-current-page' 与 `pdf-view-current-page' 都是宏, 编译期加载
+;; doc-view / pdf-macs 才能正确展开 (否则 .elc 会编成函数调用, 运行时对应
+;; mode 分支报 invalid-function); 用 byte-compile-current-file 守卫避免
+;; 解释加载源码时也加载它们.
+;; `org-tempo-setup' 运行时经 my-ensure 懒加载.
+(eval-when-compile
+  (when (bound-and-true-p byte-compile-current-file)
+    (require 'doc-view)
+    (require 'pdf-macs)))
+(declare-function org-tempo-setup "org-tempo" ())
+
 ;; some cool org tricks
 ;; @see http://emacs.stackexchange.com/questions/13820/inline-verbatim-and-code-with-quotes-in-org-mode
 

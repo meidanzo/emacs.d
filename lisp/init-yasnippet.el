@@ -33,7 +33,7 @@ ORIG-FUNC and ARGS is used."
   (yas-minor-mode-on))
 
 (defun my-yas-field-to-statement(str sep)
-  "If STR=='a.b.c' and SEP=' && ', 'a.b.c' => 'a && a.b && a.b.c'."
+  "If STR==`a.b.c' and SEP==` && ', `a.b.c' => `a && a.b && a.b.c'."
   (let ((a (split-string str "\\.")) rlt)
     (mapconcat 'identity
                (mapcar (lambda (elem)

@@ -5,8 +5,10 @@
 
 ;;; Code:
 
-;; markdown-cycle 等符号编译期可见 (markdown-mode 运行时按需加载).
-(eval-when-compile (require 'markdown-mode))
+;; markdown-mode 运行时按需加载 (markdown-cycle 等符号的编译期可见性由
+;; tests/my-byte-compile.el 在编译前统一 require 提供). 不要改回本文件内
+;; eval-when-compile require (解释加载源码时其 body 也会执行, 破坏懒加载;
+;; 详见 init-ai.el 头部说明).
 
 ;; My frequently used commands are listed here
 
@@ -999,9 +1001,9 @@ COUNT, BEG, END, TYPE is used.  If INCLUSIVE is t, the text object is inclusive.
     ;; TAB key still triggers `evil-ex-completion'.
     (define-key evil-ex-completion-map (kbd "C-d") #'delete-char)
 
-    ;; use `my-search-evil-ex-history' to replace `evil-ex-command-window'
+    ;; use `my-search-evil-ex-history' to replace `evil-command-window-ex'
     (define-key evil-ex-completion-map (kbd "C-f") #'forward-char)
-    (define-key evil-ex-completion-map (kbd "C-s") #'evil-ex-command-window)
+    (define-key evil-ex-completion-map (kbd "C-s") #'evil-command-window-ex)
     ;; I use Emacs in terminal which may not support keybinding "C-r" or "M-n"
     (define-key evil-ex-completion-map (kbd "C-r") #'my-search-evil-ex-history)
     (define-key evil-ex-completion-map (kbd "M-n") #'my-search-evil-ex-history)))

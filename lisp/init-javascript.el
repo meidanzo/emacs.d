@@ -25,25 +25,33 @@
   ;; '$' is part of variable name like '$item'
   (modify-syntax-entry ?$ "w" js-mode-syntax-table))
 
-(defun my-print-json-path ()
-  "Print the path to the JSON value under point, and save it in the kill ring."
-  (interactive)
-  (cond
-   ((memq major-mode '(js2-mode))
-    (js2-print-json-path hardcoded-array-index))
-   (t
-    (let* ((cur-pos (point))
-           (str (my-buffer-str)))
-      (when (string= "json" (file-name-extension buffer-file-name))
-        (setq str (format "var a=%s;" str))
-        (setq cur-pos (+ cur-pos (length "var a="))))
-      (my-ensure 'js2-mode)
-      (with-temp-buffer
-        (insert str)
-        (js2-init-scanner)
-        (js2-do-parse)
-        (goto-char cur-pos)
-        (js2-print-json-path))))))
+(defun my-print-json-path (&optional hardcoded-array-index)
+  "Print the path to the JSON value under point, and save it in the kill ring.
+If HARDCODED-ARRAY-INDEX is provided, array index in JSON path is
+replaced with it."
+  (interactive "P")
+  (let ((array-index (and hardcoded-array-index
+                          (prefix-numeric-value hardcoded-array-index))))
+    (cond
+     ((memq major-mode '(js2-mode))
+      (js2-print-json-path array-index))
+     (t
+      (let* ((cur-pos (point))
+             (str (my-buffer-str))
+             ;; no-file buffers (e.g. *scratch*) have nil buffer-file-name;
+             ;; extension check is case-insensitive (.JSON counts as .json).
+             (ext (and buffer-file-name
+                       (file-name-extension buffer-file-name))))
+        (when (and ext (string= "json" (downcase ext)))
+          (setq str (format "var a=%s;" str))
+          (setq cur-pos (+ cur-pos (length "var a="))))
+        (my-ensure 'js2-mode)
+        (with-temp-buffer
+          (insert str)
+          (js2-init-scanner)
+          (js2-do-parse)
+          (goto-char cur-pos)
+          (js2-print-json-path array-index)))))))
 
 (with-eval-after-load 'js2-mode
   ;; I hate the hotkeys to hide things

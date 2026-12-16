@@ -8,7 +8,7 @@
 
 ;; - 主要功能
 ;; 模块加载和激活输入法分离并自动编译模块  -> my-rime--ensure-module-loaded
-;; insert 模式自动激活输入法    -> my-evil-auto-enable-rime + my-evil-insert-state-notify
+;; insert 模式自动激活输入法    -> my-evil-auto-enable-rime + my-evil-insert-state-notify(放弃)
 ;; evil 和手动激活输入法整合    -> my-toggle-input-method
 ;; evil-escape 和 rime 整合     -> rime-evil-escape-advice
 ;; GUI 和 TTY 模式 UI 设置      -> my-posframe-style-setup + my-popup-style-setup + +rime--posframe-display-content-a
@@ -97,19 +97,20 @@
 
 (global-set-key (kbd "C-\\") 'my-toggle-input-method)
 
-(defun my-evil-insert-state-notify (&rest _args)
-  "Notify user IME status."
-  (when (and current-input-method
-             ;; (eq evil-state 'insert)
-             (evil-insert-state-p)
-             )))
+;; 用于调试
+;; (defun my-evil-insert-state-notify (&rest _args)
+;;   "Notify user IME status."
+;;   (when (and current-input-method
+;;              ;; (eq evil-state 'insert)
+;;              (evil-insert-state-p)
+;;              )))
 
-(with-eval-after-load 'evil
-  "通知用户输入法状态"
-  (when (fboundp 'evil-insert-state)
-    (advice-add 'evil-insert-state
-                :after
-                #'my-evil-insert-state-notify)))
+;; (with-eval-after-load 'evil
+;;   "通知用户输入法状态"
+;;   (when (fboundp 'evil-insert-state)
+;;     (advice-add 'evil-insert-state
+;;                 :after
+;;                 #'my-evil-insert-state-notify)))
 
 (defun my-evil-auto-enable-rime ()
   "Enable rime automatically when entering evil insert state."

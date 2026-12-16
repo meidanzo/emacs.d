@@ -16,8 +16,10 @@
 
 ;;; Code:
 
-;; grip-mode 变量编译期可见 (运行时经 with-eval-after-load 懒加载).
-(eval-when-compile (require 'grip-mode))
+;; grip-mode 运行时经 with-eval-after-load 懒加载; 编译期符号可见性由
+;; tests/my-byte-compile.el 在编译前统一 require 提供. 不要改回本文件内
+;; eval-when-compile require (解释加载源码时其 body 也会执行, 破坏懒加载;
+;; 详见 init-ai.el 头部说明).
 
 ;; (add-hook 'markdown-mode-hook #'grip-mode)
 ;; (add-hook 'org-mode-hook #'grip-mode)

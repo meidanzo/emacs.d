@@ -26,7 +26,7 @@ If `my-company-select-by-number-p' is nil, this flag is ignored.")
   ;; (define-key company-active-map (kbd "M-p") #'company-select-previous)
 
   (defun my-company-number ()
-    "Forward to `company-complete-number'.
+    "Forward to `company-complete-tooltip-row'.
 Unless the number is potentially part of the candidate.
 In that case, insert the number."
     (interactive)
@@ -43,7 +43,7 @@ In that case, insert the number."
         (company-filter-candidates))
 
        (t
-        (company-complete-number n)))))
+        (company-complete-tooltip-row n)))))
   (with-eval-after-load 'evil
     (mapc #'evil-declare-change-repeat
           '(my-company-number)))
@@ -64,9 +64,12 @@ In that case, insert the number."
          (define-key map (format "%d" x) 'my-company-number))
        (number-sequence 0 9))))
 
-  (setq company-auto-commit t)
-  ;; characters "/ ) . , ;"to trigger auto commit
-  (setq company-auto-commit-chars '(92  41 46 44 59))
+  ;; company 0.10 merged `company-auto-commit' and `company-auto-complete'
+  ;; into `company-insertion-on-trigger'; this config previously ended up
+  ;; with it nil (the later `company-auto-complete' setq won), so keep it
+  ;; disabled.  Trigger chars keep their old literal meaning: \ ) . , ;
+  (setq company-insertion-on-trigger nil)
+  (setq company-insertion-triggers "\\).,;")
 
   ;; fastctags is much faster out of box
   (unless (featurep 'fastctags) (local-require 'fastctags))
@@ -82,18 +85,13 @@ In that case, insert the number."
         ;; so company should be case sensitive.
         company-dabbrev-ignore-case nil
         ;; press M-number to choose candidate
-        company-show-numbers t
+        company-show-quick-access t
         company-idle-delay 0.2
         company-clang-insert-arguments nil
         company-require-match nil
         fastctags-complete-ignore-case-p t ; I use fastctags
         ;; @see https://github.com/company-mode/company-mode/issues/146
         company-tooltip-align-annotations t)
-
-  ;; Press SPACE will accept the highlighted candidate and insert a space
-  ;; "M-x describe-variable company-auto-complete-chars" for details.
-  ;; So that's BAD idea.
-  (setq company-auto-complete nil)
 
   ;; NOT to load company-mode for certain major modes.
   ;; Ironic that I suggested this feature but I totally forgot it
@@ -145,12 +143,6 @@ ORIG-FUNC and ARGS are used."
    (t
     (push 'company-ispell company-backends)
     (message "company-ispell enabled!"))))
-
-(with-eval-after-load 'ispell
-  ;; "look" is not reliable, use "grep" instead.
-  ;; For example, Linux CLI "/usr/bin/look -df Monday /usr/share/dict/words"
-  ;; returns nothing on my Debian Linux testing version.
-  (setq ispell-look-p nil))
 
 (defun my-company-ispell-setup ()
   "Make sure ispell backend is loaded and set up."

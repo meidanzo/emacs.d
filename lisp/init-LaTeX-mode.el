@@ -51,21 +51,15 @@
 
 ;;; Code:
 
-;; 字节编译期加载 LaTeX 全家桶: 本文件对它们全部懒加载 (运行时经 my-ensure
-;; 在钩子/eval-after-load 里加载), 编译期符号不可见, setq/调用会报 free
-;; variable / unknown function 警告. eval-when-compile 只在编译进程里执行,
-;; 解释加载 .el 或加载 .elc 时都跳过, 懒加载语义不变; 以此取代逐符号
-;; declare-function/defvar.
-;; 清单覆盖本文件引用到的全部库: AUCTeX (tex/latex/font-latex/tex-fold/
-;; preview) + 内建 tex-mode/reftex + amsreftex/cdlatex/evil-tex/preview-auto/
-;; auctex-cont-latexmk/auctex-label-numbers, 均由 init-elpa 无条件安装.
+;; LaTeX 全家桶 (AUCTeX tex/latex/font-latex/tex-fold/preview + 内建
+;; tex-mode/reftex + amsreftex/cdlatex/evil-tex/preview-auto/
+;; auctex-cont-latexmk/auctex-label-numbers + citar) 运行时懒加载 (经
+;; my-ensure 在钩子/eval-after-load 里加载), 编译期符号可见性由
+;; tests/my-byte-compile.el 在编译 lisp/ 前统一 require 提供.
+;; 不要改回本文件内 eval-when-compile require (解释加载源码时其 body 也会
+;; 执行, 破坏懒加载; 详见 init-ai.el 头部说明).
 ;; 包升级删改符号后, 引用处会重新出现编译警告 (tests/bytecompile-baseline
 ;; 的只减不增棘轮兜底), 便于跟进.
-(eval-when-compile
-  (dolist (lib '(tex-mode tex latex font-latex tex-fold preview
-                 reftex amsreftex cdlatex evil-tex preview-auto
-                 auctex-cont-latexmk auctex-label-numbers citar citar-latex))
-    (require lib)))
 
 (defun my-auctex-setup ()
   "AUCTeX 配置."

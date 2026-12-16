@@ -13,11 +13,11 @@
 
 ;;; Code:
 
-;; Load these libraries only while byte-compiling so their variables and
-;; functions are visible without adding runtime requires to this block.
-(eval-when-compile
-  (dolist (lib '(citar citar-latex citar-embark))
-    (require lib)))
+;; The citar family is lazily loaded at runtime.  Compile-time symbol
+;; visibility is provided by tests/my-byte-compile.el, which requires it
+;; before compiling lisp/.  Do not use an in-file `eval-when-compile'
+;; require: its body also runs when this file is loaded interpreted from
+;; source, defeating lazy loading (see the note in init-ai.el).
 
 (defun my-citar-existing-paths (paths)
   "Return expanded elements of PATHS that currently exist."

@@ -4,6 +4,7 @@
 ;;; Commentary:
 (require 'ert)
 (require 'cl-lib)
+(require 'rx)
 
 (add-to-list 'load-path
              (expand-file-name "../lisp" (file-name-directory load-file-name)))
@@ -26,6 +27,125 @@
 
 (ert-deftest test-general ()
   (should t))
+
+(ert-deftest test-general-create-definer-docstring-style ()
+  "Generated definer docstrings must satisfy byte-compile style rules."
+  (let* ((form '(general-create-definer test-definer
+                  :prefix ";"
+                  :non-normal-prefix "M-;"
+                  :states '(normal motion visual)
+                  :keymaps 'org-mode-map))
+         (expansion (macroexpand-1 form))
+         (doc (nth 3 expansion)))
+    (should (eq (car-safe expansion) 'defmacro))
+    (should (stringp doc))
+    (dolist (line (split-string doc "\n"))
+      (should (<= (length line) 80)))
+    (should-not (string-match-p
+                 (rx (| (in " \t") bol) (? (in "\"#")) "'" (in "A-Za-z" "("))
+                 doc))
+    ;; Template quoting stays intact and the heading stays its own line.
+    (should (string-match-p "A wrapper for `general-def'\\." doc))
+    (should (member "It has the following defaults:"
+                    (split-string doc "\n")))
+    ;; Escaped quotes render back as readable quoting via describe-function.
+    (should (string-match-p "normal motion visual"
+                            (replace-regexp-in-string
+                             "[ \t\n]+" " " (substitute-command-keys doc))))
+    (should-not (string-match-p "\\\\=" (substitute-command-keys doc)))))
+
+(ert-deftest my-print-json-path-supports-optional-array-index ()
+  "`my-print-json-path' accepts and forwards the optional array index."
+  (should (equal (interactive-form 'my-print-json-path) '(interactive "P")))
+  (let ((major-mode 'js2-mode)
+        captured)
+    (cl-letf (((symbol-function 'js2-print-json-path)
+               (lambda (&optional hardcoded-array-index)
+                 (setq captured hardcoded-array-index)
+                 'printed)))
+      (should (eq (my-print-json-path 7) 'printed))
+      (should (equal captured 7))
+      (setq captured 'unset)
+      (should (eq (my-print-json-path '(4)) 'printed))
+      (should (equal captured 4))
+      (setq captured 'unset)
+      (should (eq (my-print-json-path) 'printed))
+      (should (null captured)))))
+
+(ert-deftest my-print-json-path-forwards-index-in-fallback-branch ()
+  "The fallback branch forwards the optional array index.
+The js2 parser is stubbed out, so this covers argument forwarding
+only, not the actual reparse."
+  (let (captured)
+    (with-temp-buffer
+      ;; `major-mode' is buffer-local: bind it inside the temp buffer, an
+      ;; outer `let' would be shadowed by the buffer's own local value.
+      (setq-local major-mode 'js-mode)
+      (setq buffer-file-name "data.json")
+      (cl-letf (((symbol-function 'my-buffer-str) (lambda () "{}"))
+                ((symbol-function 'my-ensure) (lambda (_feature) t))
+                ((symbol-function 'js2-init-scanner) (lambda () nil))
+                ((symbol-function 'js2-do-parse) (lambda () nil))
+                ((symbol-function 'js2-print-json-path)
+                 (lambda (&optional hardcoded-array-index)
+                   (setq captured hardcoded-array-index)
+                   'printed)))
+        (should (eq (my-print-json-path 7) 'printed))
+        (should (equal captured 7))))))
+
+(ert-deftest my-print-json-path-tolerates-buffer-without-file ()
+  "A buffer with nil `buffer-file-name' must not signal in the fallback."
+  (let (seen)
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'my-buffer-str) (lambda () "{}"))
+                ((symbol-function 'my-ensure) (lambda (_feature) t))
+                ((symbol-function 'js2-init-scanner) (lambda () nil))
+                ((symbol-function 'js2-do-parse) (lambda () nil))
+                ((symbol-function 'js2-print-json-path)
+                 (lambda (&optional _hardcoded-array-index)
+                   (setq seen (buffer-string))
+                   'printed)))
+        (should (eq (my-print-json-path) 'printed))
+        ;; No wrapper for buffers that visit no file.
+        (should (equal seen "{}"))))))
+
+(ert-deftest my-print-json-path-json-wrapper-is-case-insensitive ()
+  "Uppercase .JSON files get the same `var a=' wrapper as .json."
+  (let (seen)
+    (with-temp-buffer
+      (setq-local major-mode 'js-mode)
+      (setq buffer-file-name "DATA.JSON")
+      (cl-letf (((symbol-function 'my-buffer-str) (lambda () "{}"))
+                ((symbol-function 'my-ensure) (lambda (_feature) t))
+                ((symbol-function 'js2-init-scanner) (lambda () nil))
+                ((symbol-function 'js2-do-parse) (lambda () nil))
+                ((symbol-function 'js2-print-json-path)
+                 (lambda (&optional _hardcoded-array-index)
+                   (setq seen (buffer-string))
+                   'printed)))
+        (should (eq (my-print-json-path) 'printed))
+        (should (equal seen "var a={};"))))))
+
+(ert-deftest init-company-uses-current-options ()
+  "init-company sets the post-0.10 company option names."
+  (require 'init-company)
+  (require 'company)
+  (should (null company-insertion-on-trigger))
+  (should (equal company-insertion-triggers "\\).,;"))
+  (should (eq company-show-quick-access t)))
+
+(ert-deftest init-git-gutter-key-uses-current-command ()
+  "C-x C-g is bound to `git-gutter-mode' rather than its obsolete alias."
+  (should (eq (lookup-key (current-global-map) (kbd "C-x C-g"))
+              'git-gutter-mode)))
+
+(ert-deftest my-optimize-evil-uses-current-command-window ()
+  "`my-optimize-evil' binds C-s to `evil-command-window-ex'."
+  (require 'evil)
+  (my-optimize-evil)
+  (should (fboundp 'evil-command-window-ex))
+  (should (eq (lookup-key evil-ex-completion-map (kbd "C-s"))
+              'evil-command-window-ex)))
 
 (ert-deftest my-spell-check-buffer-reports-missing-backend ()
   (cl-letf (((symbol-value 'ispell-program-name) nil)

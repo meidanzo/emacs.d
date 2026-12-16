@@ -84,6 +84,32 @@
 (require 'company-ispell)
 (require 'ob-sagemath)
 
+;; Lazily loaded families referenced by lisp/init-*.el (init-ai,
+;; init-LaTeX-mode, init-citar, init-preview, init-evil).  They must be
+;; required here, before the init files are compiled: an in-file
+;; `eval-when-compile' require also runs when the file is loaded
+;; interpreted from source (defeating lazy loading), and guarding it with
+;; `byte-compile-current-file' makes the compiler flag every call site
+;; with "might not be defined at runtime" because the library was loaded
+;; during compilation.  Keep in sync with those files' lazy families.
+(dolist (lib '(;; agent-shell family (init-ai.el)
+               agent-shell agent-shell-project agent-shell-viewport
+               agent-shell-completion agent-shell-anthropic agent-shell-openai
+               agent-shell-opencode agent-shell-markdown agent-shell-omp
+               agent-shell-manager agent-shell-dashboard
+               agent-shell-attention agent-shell-links
+               agent-shell-permission-transient agent-recall
+               shell-maker acp bookmark
+               ;; AUCTeX family (init-LaTeX-mode.el)
+               tex-mode tex latex font-latex tex-fold preview
+               reftex amsreftex cdlatex evil-tex preview-auto
+               auctex-cont-latexmk auctex-label-numbers
+               ;; citar family (init-citar.el, init-LaTeX-mode.el)
+               citar citar-latex citar-embark
+               ;; misc lazy packages (init-preview.el, init-evil.el)
+               grip-mode markdown-mode))
+  (require lib))
+
 (let ((files (find-lisp-find-files-internal
               "."
               (lambda (file dir)

@@ -118,11 +118,11 @@
 (defun my-git-gutter-toggle ()
   "Toggle git gutter."
   (interactive)
+  ;; `git-gutter:clear' is obsolete and defined as `(git-gutter-mode -1)'.
   (git-gutter-mode -1)
   ;; git-gutter-fringe doesn't seem to
   ;; clear the markup right away
-  (sit-for 0.1)
-  (git-gutter:clear))
+  (sit-for 0.1))
 
 (defun my-git-gutter-reset-to-default ()
   "Restore git gutter to its original status.
@@ -133,7 +133,7 @@ Show the diff between current working code and git head."
 
 (my-run-with-idle-timer 2 #'global-git-gutter-mode)
 
-(global-set-key (kbd "C-x C-g") #'git-gutter:toggle)
+(global-set-key (kbd "C-x C-g") #'git-gutter-mode)
 (global-set-key (kbd "C-x v =") #'git-gutter:popup-hunk)
 ;; Stage current hunk
 (global-set-key (kbd "C-x v s") #'git-gutter:stage-hunk)
@@ -186,14 +186,14 @@ Show the diff between current working code and git head."
 
 (defvar git-commit-message-history nil)
 (defun git-commit-tracked ()
-  "Run 'git add -u' and commit."
+  "Run `git add -u' and commit."
   (interactive)
   (let* ((hint "Commit tracked files. Please input commit message (Enter to abort):")
          (msg (read-from-minibuffer hint
                                     nil
                                     nil
                                     nil
-                                    #'git-commit-message-history)))
+                                    'git-commit-message-history)))
     (cond
      ((and msg (> (length msg) 3))
       (shell-command "git add -u")

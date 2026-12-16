@@ -6,6 +6,10 @@
 
 (my-run-with-idle-timer 2 (lambda () (require 'pdf-view)))
 
+(declare-function pdf-isearch-search-page "pdf-isearch" (string &optional page))
+(declare-function pdf-isearch-hl-matches "pdf-isearch"
+  (current matches &optional occur-hack-p pages))
+
 ;; {{ grep pdf
 (defvar my-pdfgrep-program "pdfgrep"
   "Pdf grep program.")

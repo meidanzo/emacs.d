@@ -10,24 +10,16 @@
 ;; 运行时 evil 已由 init-evil 加载, 此处 require 为空操作.
 (eval-and-compile (require 'evil))
 
-;; 字节编译期加载 agent-shell 全家桶: 本文件对它们全部懒加载, 编译期符号
-;; 不可见, `with-eval-after-load' 体内的引用会报 free variable / unknown
-;; function 警告. `eval-when-compile' 只在编译进程里执行, 解释加载 .el 或
-;; 加载 .elc 时都跳过, 懒加载语义不变; 以此取代此前遍布本文件的逐符号
-;; declare-function/defvar.
-;; 清单覆盖本文件引用到的全部库: agent-shell 依赖 shell-maker 与 acp
-;; (require 时自动带入), 其余为 agent-shell 子库或独立扩展包.
+;; agent-shell 全家桶 (含依赖 shell-maker/acp/bookmark) 运行时懒加载,
+;; 编译期符号可见性由 tests/my-byte-compile.el 在编译 lisp/ 前统一 require
+;; 提供. 不要改回本文件内 eval-when-compile require: 其 body 在解释加载
+;; 源码时也会执行 (只有加载 .elc 才跳过), 会使源码启动立即加载全家桶,
+;; after-load 钩子在非 GUI 上下文提前触发, 破坏懒加载语义 (曾使
+;; startup-matrix 的 daemon-gui-client-late table-borders 检查回归);
+;; 而加 byte-compile-current-file 守卫后, 编译器又会把编译期加载的库标成
+;; "might not be defined at runtime", 对每个引用处告警.
 ;; 包升级删改符号后, 引用处会重新出现编译警告 (tests/bytecompile-baseline
 ;; 的只减不增棘轮兜底), 便于跟进.
-(eval-when-compile
-  (dolist (lib '(agent-shell agent-shell-project agent-shell-viewport
-                 agent-shell-completion agent-shell-anthropic agent-shell-openai
-                 agent-shell-opencode agent-shell-markdown agent-shell-omp
-                 agent-shell-manager agent-shell-dashboard
-                 agent-shell-attention agent-shell-links
-                 agent-shell-permission-transient agent-recall
-                 shell-maker acp bookmark))
-    (require lib)))
 
 (defun my-gptel-mode-setup ()
   "Setup of gptel."

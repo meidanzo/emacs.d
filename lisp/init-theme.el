@@ -23,7 +23,8 @@
 
 ;; random color theme
 (defun my-random-favorite-color-theme (&optional any-theme)
-  "Random color theme.  If ANY-THEME is t, pick one from `(custom-available-themes)'."
+  "Pick a random color theme.
+If ANY-THEME is t, pick one from `(custom-available-themes)'."
   (interactive "P")
   (my-pickup-random-color-theme (if any-theme (custom-available-themes)
                                   (or my-favorite-color-themes (custom-available-themes))) ))
