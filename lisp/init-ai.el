@@ -809,10 +809,123 @@ when the preference is off, keeping upstream behaviour unchanged."
 ;; org 文件实际写到 ~/.cache/agent-shell/<项目>/transcripts, 并非下面这个
 ;; 目录. `agent-shell-org-transcript-directory' 只在 use-...dot-subdir 为
 ;; nil 时生效, 保留作为不跟随 dot-subdir 时的回退.
+
+;; 转录只保留结论: 去掉"思考"(sessionUpdate 为 agent_thought_chunk)与
+;; 工具调用 (tool_call / tool_call_update) 两类过程段落, 用户提示与模型
+;; 最终回复原样保留. 过滤依据是 `agent-shell--on-notification' 正在处理的
+;; sessionUpdate 类型, 不看文本, 所以思考正文以段头行开头、或同一条消息在
+;; 思考后继续流式输出, 都不会误判. 上游对转录内容没有开关, 只能在写入处
+;; 过滤. 只作用于 .org 转录.
+;;
+;; 被丢弃的段落可能带着上一段与下一段之间的换行 (工具条目以 "\n\n" 开头,
+;; 用户段头则没有前导换行), 所以保留的段头若让文件停在行中, 先补一个换行,
+;; 避免用户标题粘在正文行尾. 流式消息的正文 chunk 逐个追加, 必须原样写入:
+;; 不能按文件行首状态给它们补换行, 否则每个 chunk 都会被拆到新行. 段头以
+;; "## " 开头 (允许前导换行); 模型正文已经过
+;; `agent-shell--indent-markdown-headers' 把标题下移两级, 不会以 "## " 开头.
+(defvar my-agent-shell--transcript-entry-type nil
+  "Session-update type of the notification currently being handled.
+Dynamically bound by `my/agent-shell--record-transcript-entry-type'.")
+
+(defconst my-agent-shell--transcript-dropped-entry-types
+  '("agent_thought_chunk" "tool_call" "tool_call_update")
+  "Session-update types whose org transcript appends are dropped.")
+
+(defvar-local my-agent-shell--transcript-line-start nil
+  "Cons (FILE . AT-LINE-START) for the current org transcript, or nil.
+AT-LINE-START is non-nil when FILE ends with a newline; nil means the
+next kept append needs a leading newline.  Recomputed when FILE changes.")
+
+(defun my/agent-shell--transcript-file-ends-with-newline-p (file)
+  "Return non-nil when FILE is missing, empty, or ends with a newline.
+An unreadable FILE counts as at a line start, so a read failure never
+breaks the notification handler that is appending."
+  (condition-case nil
+      (let ((attrs (file-attributes file)))
+        (or (not attrs)
+            (let ((size (file-attribute-size attrs)))
+              (or (zerop size)
+                  (with-temp-buffer
+                    (insert-file-contents file nil (1- size) size)
+                    (eq (char-before (point-max)) ?\n))))))
+    (error t)))
+
+(defun my/agent-shell--transcript-line-start-p (file)
+  "Return non-nil when FILE is at a line boundary for the next append."
+  (unless (and (consp my-agent-shell--transcript-line-start)
+               (equal (car my-agent-shell--transcript-line-start) file))
+    (setq-local my-agent-shell--transcript-line-start
+                (cons file
+                      (my/agent-shell--transcript-file-ends-with-newline-p
+                       file))))
+  (cdr my-agent-shell--transcript-line-start))
+
+(defun my/agent-shell--transcript-section-heading-p (text)
+  "Return non-nil when TEXT begins with a transcript section heading.
+Accepts leading newlines before the \"## \" heading.  Agent message
+chunks are indented by `agent-shell--indent-markdown-headers' first, so
+their headings cannot start this way."
+  (string-match-p "\\`\n*## " text))
+
+(defun my/agent-shell--transcript-keep-text (text file)
+  "Return TEXT ready to append to FILE and update the line-start state.
+A section heading that would start mid-line gets a leading newline.
+Other TEXT, including streamed message chunks, is returned unchanged;
+an empty TEXT leaves the recorded line-start state untouched."
+  (if (string-empty-p text)
+      text
+    (let* ((at-line-start (my/agent-shell--transcript-line-start-p file))
+           (text (if (and (not at-line-start)
+                          (my/agent-shell--transcript-section-heading-p text))
+                     (concat "\n" text)
+                   text)))
+      (setcdr my-agent-shell--transcript-line-start
+              (string-suffix-p "\n" text))
+      text)))
+
+(defun my/agent-shell--record-transcript-entry-type (orig-fun &rest args)
+  "Around advice for `agent-shell--on-notification'.
+Bind `my-agent-shell--transcript-entry-type' to the notification's
+sessionUpdate type, then call ORIG-FUN with ARGS so the transcript
+filter can drop process sections."
+  (let ((my-agent-shell--transcript-entry-type
+         (map-nested-elt (plist-get args :acp-notification)
+                         '(params update sessionUpdate))))
+    (apply orig-fun args)))
+
+(defun my/agent-shell-transcript-append-conclusions-only (orig-fun &rest args)
+  "Around advice for `agent-shell--append-transcript': conclusions only.
+Drop appends made while handling a thought or tool-call update from .org
+transcripts, so only user prompts and final agent messages are written;
+other transcript files pass through unchanged.  A kept section heading
+that would start mid-line gets a leading newline; streamed message
+chunks pass through verbatim.  ARGS holds :text and :file-path; ORIG-FUN
+is the wrapped writer."
+  (let ((file-path (plist-get args :file-path))
+        (text (plist-get args :text)))
+    (cond
+     ((not (and (stringp file-path)
+                (string-suffix-p ".org" file-path)
+                (stringp text)))
+      (apply orig-fun args))
+     ((member my-agent-shell--transcript-entry-type
+              my-agent-shell--transcript-dropped-entry-types)
+      nil)
+     (t
+      (apply orig-fun (plist-put args :text
+                                 (my/agent-shell--transcript-keep-text
+                                  text file-path)))))))
+
 (with-eval-after-load 'agent-shell
   (local-require 'agent-shell-org-transcript)
   (setopt agent-shell-org-transcript-use-agent-shell-dot-subdir t
-          agent-shell-org-transcript-directory "~/.cache/agent-shell-org-transcript/"))
+          agent-shell-org-transcript-directory "~/.cache/agent-shell-org-transcript/")
+  ;; 在 org 转换 advice 加载之后注册, 处于 advice 链外层: 先按
+  ;; sessionUpdate 类型过滤, 剩下的再交给它转换成 org.
+  (advice-add 'agent-shell--on-notification :around
+              #'my/agent-shell--record-transcript-entry-type)
+  (advice-add 'agent-shell--append-transcript :around
+              #'my/agent-shell-transcript-append-conclusions-only))
 
 ;;; ---------- 1. 模式栏配色：待确认=红，忙碌=黄 ----------
 (defgroup my/agent-shell nil

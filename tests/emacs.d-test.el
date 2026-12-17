@@ -11,6 +11,7 @@
 
 (defvar agent-recall-extra-transcript-dirs)
 (defvar agent-shell--state)
+(defvar agent-shell--transcript-file)
 (defvar agent-shell-prefer-viewport-interaction)
 (defvar agent-shell-session-strategy)
 (defvar agent-shell-gc-mode)
@@ -1266,6 +1267,295 @@ suppresses a launch the throttle would allow."
         (header "#+PROPERTY: Working_Directory /tmp/proj\n"))
     (should (equal (my/agent-shell-org-transcript-add-session-id header)
                    header))))
+
+(ert-deftest my-agent-shell-transcript-notification-advice-binds-entry-type ()
+  "The notification advice exposes the sessionUpdate type to the filter."
+  (let (seen)
+    (my/agent-shell--record-transcript-entry-type
+     (lambda (&rest _args)
+       (setq seen my-agent-shell--transcript-entry-type))
+     :state 'state
+     :acp-notification
+     '((method . "session/update")
+       (params . ((update . ((sessionUpdate . "agent_thought_chunk")))))))
+    (should (equal seen "agent_thought_chunk"))))
+
+(ert-deftest my-agent-shell-transcript-drops-process-updates ()
+  "Thought and tool-call updates never reach the transcript."
+  (let* ((texts nil)
+         (file "/tmp/my-transcript-filter.org")
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start nil)
+      (dolist (entry
+               (list
+                (list "agent_thought_chunk"
+                      "## Agent's Thoughts (2026-12-17 10:00:01)\n\n")
+                (list "agent_thought_chunk" "thinking\n")
+                (list "agent_thought_chunk"
+                      "## Agent (looks like a header but is thought)\n")
+                (list "tool_call_update"
+                      "\n\n### Tool Call [completed]: Bash\n\n**Command:** ls\n")))
+        (let ((my-agent-shell--transcript-entry-type (car entry)))
+          (my/agent-shell-transcript-append-conclusions-only
+           orig :text (cadr entry) :file-path file)))
+      (should-not texts))))
+
+(ert-deftest my-agent-shell-transcript-keeps-message-continuation ()
+  "A message continuation after a thought is kept without a section header."
+  (let* ((texts nil)
+         (file "/tmp/my-transcript-filter.org")
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start (cons file t))
+      (dolist (entry
+               (list
+                (list "agent_message_chunk"
+                      "\n## Agent (2026-12-17 10:00:00)\n\n")
+                (list "agent_message_chunk" "part A\n")
+                (list "agent_thought_chunk"
+                      "## Agent's Thoughts (2026-12-17 10:00:01)\n\n")
+                (list "agent_thought_chunk" "thinking\n")
+                (list "agent_message_chunk" "part B\n")))
+        (let ((my-agent-shell--transcript-entry-type (car entry)))
+          (my/agent-shell-transcript-append-conclusions-only
+           orig :text (cadr entry) :file-path file)))
+      (should (equal (nreverse texts)
+                     (list "\n## Agent (2026-12-17 10:00:00)\n\n"
+                           "part A\n"
+                           "part B\n"))))))
+
+(ert-deftest my-agent-shell-transcript-prepends-newline-mid-line ()
+  "A kept append after a dropped section starts on a new line."
+  (let* ((texts nil)
+         (file "/tmp/my-transcript-filter.org")
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start (cons file nil))
+      (let ((my-agent-shell--transcript-entry-type nil))
+        (my/agent-shell-transcript-append-conclusions-only
+         orig :text "## User (2026-12-17 11:00:05)\n\nnext prompt\n\n"
+         :file-path file))
+      (should (equal texts
+                     (list "\n## User (2026-12-17 11:00:05)\n\nnext prompt\n\n")))
+      (should (cdr my-agent-shell--transcript-line-start)))))
+
+(ert-deftest my-agent-shell-transcript-keeps-streamed-chunks-verbatim ()
+  "Streamed message chunks keep their exact text, newlines included."
+  (let* ((texts nil)
+         (file "/tmp/my-transcript-filter.org")
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start (cons file t))
+      (dolist (chunk '("Hello" " world" "!\n"))
+        (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+          (my/agent-shell-transcript-append-conclusions-only
+           orig :text chunk :file-path file)))
+      (should (equal (nreverse texts) '("Hello" " world" "!\n"))))
+    (setq texts nil)
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start (cons file nil))
+      (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+        (my/agent-shell-transcript-append-conclusions-only
+         orig :text "\nworld\n" :file-path file))
+      (should (equal texts '("\nworld\n"))))))
+
+(ert-deftest my-agent-shell-transcript-empty-append-preserves-line-start-state ()
+  "Empty kept appends write nothing and leave the line-start state alone."
+  (let* ((texts nil)
+         (file "/tmp/my-transcript-filter.org")
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start (cons file t))
+      (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+        (my/agent-shell-transcript-append-conclusions-only
+         orig :text "" :file-path file))
+      (should (equal texts '("")))
+      (should (cdr my-agent-shell--transcript-line-start)))
+    (setq texts nil)
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start (cons file nil))
+      (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+        (my/agent-shell-transcript-append-conclusions-only
+         orig :text "" :file-path file))
+      (should (equal texts '("")))
+      (should-not (cdr my-agent-shell--transcript-line-start)))))
+
+(ert-deftest my-agent-shell-transcript-reads-existing-file-line-start ()
+  "The first kept append reads whether the transcript ends with a newline."
+  (let* ((dir (make-temp-file "transcript-line-start-" t))
+         (file (expand-file-name "t.org" dir))
+         (texts nil)
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "** Agent (x)\n\nno newline"))
+          (with-temp-buffer
+            (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+              (my/agent-shell-transcript-append-conclusions-only
+               orig :text "## User (y)\n\nhi\n\n" :file-path file)))
+          (with-temp-file file (insert "** Agent (x)\n\nends with newline\n"))
+          (with-temp-buffer
+            (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+              (my/agent-shell-transcript-append-conclusions-only
+               orig :text "## User (z)\n\nhi\n\n" :file-path file)))
+          (should (equal texts
+                         (list "## User (z)\n\nhi\n\n"
+                               "\n## User (y)\n\nhi\n\n"))))
+      (delete-directory dir t))))
+
+(ert-deftest my-agent-shell-transcript-unreadable-file-assumes-line-start ()
+  "An unreadable .org path is a line start, not an error."
+  (let* ((dir (make-temp-file "transcript-dir-" t))
+         (file (expand-file-name "x.org" dir))
+         (texts nil)
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (unwind-protect
+        (progn
+          (make-directory file)         ; readable attributes, unreadable bytes
+          (with-temp-buffer
+            (setq my-agent-shell--transcript-line-start nil)
+            (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+              (my/agent-shell-transcript-append-conclusions-only
+               orig :text "## User (y)\n\nhi\n\n" :file-path file))
+            (should (equal texts (list "## User (y)\n\nhi\n\n")))))
+      (delete-directory dir t))))
+
+(ert-deftest my-agent-shell-transcript-append-advice-ignores-non-org-files ()
+  "Markdown transcripts pass through unfiltered and stateless."
+  (let* ((texts nil)
+         (md-file "/tmp/whatever.md")
+         (orig (lambda (&rest args) (push (plist-get args :text) texts))))
+    (with-temp-buffer
+      (setq my-agent-shell--transcript-line-start nil)
+      (let ((my-agent-shell--transcript-entry-type "agent_thought_chunk"))
+        (my/agent-shell-transcript-append-conclusions-only
+         orig :text "## Agent's Thoughts (2026-12-17 10:00:01)\n\n"
+         :file-path md-file))
+      (should-not my-agent-shell--transcript-line-start)
+      (should (equal texts
+                     (list "## Agent's Thoughts (2026-12-17 10:00:01)\n\n"))))))
+
+(ert-deftest my-agent-shell-transcript-append-advice-passes-through-without-file ()
+  "Appends without a transcript file reach the original function unchanged."
+  (let* ((calls nil)
+         (orig (lambda (&rest args) (push args calls))))
+    (with-temp-buffer
+      (let ((my-agent-shell--transcript-entry-type "agent_thought_chunk"))
+        (my/agent-shell-transcript-append-conclusions-only
+         orig :text "## Agent's Thoughts (2026-12-17 10:00:01)\n\n"
+         :file-path nil))
+      (should (equal calls
+                     (list (list :text
+                                 "## Agent's Thoughts (2026-12-17 10:00:01)\n\n"
+                                 :file-path nil))))
+      (should-not my-agent-shell--transcript-line-start))))
+
+(ert-deftest my-agent-shell-transcript-append-advice-installed ()
+  "The filter and entry-type advices are registered once agent-shell loads."
+  (require 'agent-shell)
+  (should (advice-member-p
+           'my/agent-shell-transcript-append-conclusions-only
+           'agent-shell--append-transcript))
+  (should (advice-member-p
+           'my/agent-shell--record-transcript-entry-type
+           'agent-shell--on-notification)))
+
+(ert-deftest my-agent-shell-org-transcript-chain-keeps-only-conclusions ()
+  "The real advice chain writes an org transcript without process sections."
+  (require 'agent-shell)
+  (let* ((dir (make-temp-file "transcript-chain-" t))
+         (file (expand-file-name "chain.org" dir)))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((agent-shell--transcript-file file))
+            (cl-letf (((symbol-function 'agent-shell--ensure-transcript-file)
+                       (lambda () file)))
+              (dolist (entry
+                       (list
+                        (list nil "## User (2026-12-17 10:00:00)\n\nplease help\n\n")
+                        (list "agent_thought_chunk"
+                              "## Agent's Thoughts (2026-12-17 10:00:01)\n\n")
+                        (list "agent_thought_chunk"
+                              "Let me look at the files first.\n")
+                        (list "tool_call_update"
+                              (concat "\n\n### Tool Call [completed]: Bash\n\n"
+                                      "**Command:** ls\n\n```\ninit.el\n```\n"))
+                        (list "agent_message_chunk"
+                              "\n## Agent (2026-12-17 10:00:03)\n\n")
+                        (list "agent_message_chunk" "All done.\n")
+                        (list nil "\n\n")))
+                (let ((my-agent-shell--transcript-entry-type (car entry)))
+                  (agent-shell--append-transcript
+                   :text (cadr entry) :file-path file))))
+            (should (equal (with-temp-buffer
+                             (insert-file-contents file)
+                             (buffer-string))
+                           (concat
+                            "** User (2026-12-17 10:00:00)\n\nplease help\n\n"
+                            "\n** Agent (2026-12-17 10:00:03)\n\n"
+                            "All done.\n"
+                            "\n\n")))))
+      (delete-directory dir t))))
+
+(ert-deftest my-agent-shell-org-transcript-chain-restores-line-start ()
+  "A dropped tool entry no longer glues the next user section to the text."
+  (require 'agent-shell)
+  (let* ((dir (make-temp-file "transcript-chain-" t))
+         (file (expand-file-name "chain.org" dir)))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((agent-shell--transcript-file file))
+            (cl-letf (((symbol-function 'agent-shell--ensure-transcript-file)
+                       (lambda () file)))
+              (dolist (entry
+                       (list
+                        (list "agent_message_chunk"
+                              "\n## Agent (2026-12-17 11:00:00)\n\n")
+                        (list "agent_message_chunk" "I'll check the files.")
+                        (list "tool_call_update"
+                              (concat "\n\n### Tool Call [completed]: Bash\n\n"
+                                      "**Command:** ls\n\n```\ninit.el\n```\n"))
+                        (list nil
+                              "## User (2026-12-17 11:00:05)\n\nnext prompt\n\n")
+                        (list "agent_message_chunk"
+                              "\n## Agent (2026-12-17 11:00:06)\n\n")
+                        (list "agent_message_chunk" "answer\n")
+                        (list nil "\n\n")))
+                (let ((my-agent-shell--transcript-entry-type (car entry)))
+                  (agent-shell--append-transcript
+                   :text (cadr entry) :file-path file))))
+            (should (equal (with-temp-buffer
+                             (insert-file-contents file)
+                             (buffer-string))
+                           (concat
+                            "\n** Agent (2026-12-17 11:00:00)\n\n"
+                            "I'll check the files."
+                            "\n** User (2026-12-17 11:00:05)\n\nnext prompt\n\n"
+                            "\n** Agent (2026-12-17 11:00:06)\n\n"
+                            "answer\n"
+                            "\n\n")))))
+      (delete-directory dir t))))
+
+(ert-deftest my-agent-shell-org-transcript-chain-streams-content-verbatim ()
+  "Consecutive streamed chunks reach the org transcript unchanged."
+  (require 'agent-shell)
+  (let* ((dir (make-temp-file "transcript-chain-" t))
+         (file (expand-file-name "stream.org" dir)))
+    (unwind-protect
+        (with-temp-buffer
+          (let ((agent-shell--transcript-file file))
+            (cl-letf (((symbol-function 'agent-shell--ensure-transcript-file)
+                       (lambda () file)))
+              (dolist (chunk '("Hello" " world" "!\n"))
+                (let ((my-agent-shell--transcript-entry-type "agent_message_chunk"))
+                  (agent-shell--append-transcript
+                   :text chunk :file-path file))))
+            (should (equal (with-temp-buffer
+                             (insert-file-contents file)
+                             (buffer-string))
+                           "Hello world!\n"))))
+      (delete-directory dir t))))
 
 (ert-deftest my-gptel-add-project-context-uses-git-root ()
   "Add the dominating Git root and do nothing outside a Git project."
