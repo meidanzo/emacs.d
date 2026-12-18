@@ -146,29 +146,201 @@
         (mapcar #'intern
                 (split-string (buffer-string) "\n" t))))))
 
-;; Context7 MCP: 通过 mcp.el 为 gptel 提供文档查询工具. 密钥由
-;; ~/.local/bin/context7-api-key 从 systemd-creds 解密, 不写入本仓库.
+;; MCP 服务: 通过 mcp.el/mcp-hub 为 gptel 提供工具调用, 与本机 Claude Code
+;; (claude mcp list) 同一套:
+;; - context7             库/框架文档查询 (stdio, npx)
+;; - codebase-memory-mcp  代码结构图谱查询 (stdio, 本地二进制)
+;; - elate                Emacs 沙箱交互测试 (stdio; Claude Code 经
+;;                        `uvx elate mcp' 启动, 这里直接用 uv-tool 装好的
+;;                        `elate' 二进制, 省去 uvx 每次解析环境)
+;; - sentry               错误/线上监控 (stdio; `sentry mcp' 即 sentry-cli,
+;;                        复用 `sentry auth login' 的登录态, 无需在此配置
+;;                        token.  对应 Claude Code 的 plugin:sentry-mcp:sentry,
+;;                        其 HTTP 端走 OAuth, mcp.el 无法完成交互授权)
+;; - firecrawl            网页抓取/搜索 (远程 Streamable HTTP; OAuth 端点
+;;                        同样不可用, 改走 keyless 免费层端点: scrape/search/
+;;                        parse 限速可用, 装上 key 脚本后经 Bearer 解锁全量)
+;; 每个条目都设 :timeout: mcp.el 把请求期限固定在连接建立时的
+;; `jsonrpc-default-request-timeout' (默认 10s, Eglot 加载后 60s), 而
+;; `mcp-async-call-tool' 不带超时回调, 期限一到工具调用既不成功也不报错,
+;; gptel 只能一直等; 仓库索引、沙箱、抓取这类长任务必须自己放宽.
+;; 密钥一律经 systemd-creds 解密的 helper 脚本或 CLI 自身登录态, 不写入本仓库.
+;; 条目在 mcp-hub 加载时 (第一次进 gptel buffer) 生成一次, 之后装入或轮换
+;; key 脚本要重启 Emacs 才生效.
+(defvar mcp-hub-servers)
+
+(defun my--read-credential (script)
+  "Return the trimmed output of SCRIPT, or nil when it is unusable.
+SCRIPT must be executable and exit with status 0; its standard error
+is discarded, so a helper's error text never becomes a secret.  Empty
+output, a non-zero exit, or a failure to execute SCRIPT yields nil."
+  (when (file-executable-p script)
+    (with-temp-buffer
+      (when (eq 0 (ignore-errors
+                    (call-process script nil (list (current-buffer) nil) nil)))
+        (let ((secret (string-trim (buffer-string))))
+          (unless (string-empty-p secret) secret))))))
+
 (defun my/context7-key ()
-  "Read the Context7 API key through systemd-creds."
-  (string-trim
-   (shell-command-to-string
-    (expand-file-name "~/.local/bin/context7-api-key"))))
+  "Read the Context7 API key through systemd-creds.
+Return nil when the helper script is missing, fails, or prints
+nothing: an error message must never be passed off as a key."
+  (my--read-credential (expand-file-name "~/.local/bin/context7-api-key")))
 
 (defun my-context7-mcp-server ()
   "Return the Context7 server entry for `mcp-hub-servers`."
-  (when-let* ((key (my/context7-key))
-              ((not (string-empty-p key))))
+  (when-let* ((key (my/context7-key)))
     (cons "context7"
           (list :command (or (executable-find "npx") "npx")
                 :args '("-y" "@upstash/context7-mcp")
-                :env (list :CONTEXT7_API_KEY key)))))
+                :env (list :CONTEXT7_API_KEY key)
+                :timeout 60))))
+
+(defun my-codebase-memory-mcp-server ()
+  "Return the codebase-memory server entry for `mcp-hub-servers`.
+`index_repository' can run for minutes on a large repository, which
+mcp.el's default request timeout would cut short."
+  (cons "codebase-memory-mcp"
+        (list :command (or (executable-find "codebase-memory-mcp")
+                           "codebase-memory-mcp")
+              :timeout 600)))
+
+(defun my-elate-mcp-server ()
+  "Return the elate server entry for `mcp-hub-servers`.
+Starting a sandbox session or running a scenario outlives mcp.el's
+default request timeout."
+  (cons "elate"
+        (list :command (or (executable-find "elate") "elate")
+              :args '("mcp")
+              :timeout 300)))
+
+(defun my-sentry-mcp-server ()
+  "Return the Sentry server entry for `mcp-hub-servers`.
+`sentry mcp' (sentry-cli) serves the Sentry tools over stdio and
+refreshes the CLI's stored login itself, so no token is set here."
+  (cons "sentry"
+        (list :command (or (executable-find "sentry") "sentry")
+              :args '("mcp")
+              :timeout 60)))
+
+(defun my/firecrawl-key ()
+  "Read the Firecrawl API key through systemd-creds, when installed.
+Return nil when ~/.local/bin/firecrawl-api-key is missing, fails, or
+yields no key; `my-firecrawl-mcp-server' then stays on the keyless
+tier."
+  (my--read-credential (expand-file-name "~/.local/bin/firecrawl-api-key")))
+
+(defun my-firecrawl-mcp-server ()
+  "Return the Firecrawl server entry for `mcp-hub-servers`.
+Keyless by default: the free tier serves scrape/search/parse
+rate-limited.  With `my/firecrawl-key' available, the key is sent
+as a Bearer token and unlocks the full tool set; the key is read
+when the entry is built, so installing the script later needs a
+restart.  A scrape or crawl outlives mcp.el's default request
+timeout."
+  (cons "firecrawl"
+        (list :url "https://mcp.firecrawl.dev/v2/mcp"
+              :token (my/firecrawl-key)
+              :timeout 300)))
+
+(defun my-mcp-servers ()
+  "Return every MCP server entry this config provides to gptel.
+Entries whose credentials are unavailable (the Context7 key) are
+omitted."
+  (delq nil (list (my-context7-mcp-server)
+                  (my-codebase-memory-mcp-server)
+                  (my-elate-mcp-server)
+                  (my-sentry-mcp-server)
+                  (my-firecrawl-mcp-server))))
+
+(defvar my-gptel-mcp-connect-attempted nil
+  "Non-nil once `my-gptel-mcp-connect' has started the servers.
+The tools live in the global `gptel-tools', so one successful pass
+serves every gptel buffer.  The flag stays set while a recheck is
+pending or every server is connected, and is cleared when a recheck
+finds a server that settled as failed.  The next gptel buffer
+created after that then retries it: a failure can be temporary,
+since mcp.el starts a server from an idle timer.")
+
+(defvar my-gptel-mcp-connect--recheck nil
+  "Timer of the recheck scheduled by `my-gptel-mcp-connect', or nil.")
+
+;; Defined by mcp.el and mcp-hub.el, which load lazily.
+(defvar mcp-server-start-time)
+(defvar mcp-server-wait-initial-time)
+(declare-function mcp-hub-get-servers "mcp-hub" ())
+
+(defun my-gptel-mcp-connected-p ()
+  "Return non-nil if every server in `mcp-hub-servers' is connected."
+  (cl-every (lambda (server)
+              (eq (plist-get server :status) 'connected))
+            (mcp-hub-get-servers)))
+
+(defun my-gptel-mcp-connecting-p ()
+  "Return non-nil if any server in `mcp-hub-servers' is still connecting."
+  (cl-some (lambda (server)
+             (eq (plist-get server :status) 'init))
+           (mcp-hub-get-servers)))
+
+(defun my-gptel-mcp-connect--schedule-recheck ()
+  "Schedule `my-gptel-mcp-connect--recheck' after mcp.el's startup delay.
+mcp.el starts each server from an idle timer a second later and
+allows `mcp-server-start-time' for the handshake, so no server has
+succeeded or failed when `gptel-mcp-connect' returns.  Look again
+once that is over, plus a margin for the status to settle.  A server
+that fails early still waits out this delay; one still connecting
+when the timer fires is waited for by another recheck."
+  (setq my-gptel-mcp-connect--recheck
+        (run-with-timer
+         (+ 1 mcp-server-start-time mcp-server-wait-initial-time 5)
+         nil #'my-gptel-mcp-connect--recheck)))
+
+(defun my-gptel-mcp-connect--recheck ()
+  "Reconcile `my-gptel-mcp-connect-attempted' with the MCP status.
+Keep the flag set when every server is connected or one is still
+connecting (the latter schedules another recheck); clear it when a
+server settled as failed so the next gptel buffer retries.  A status
+lookup error also clears the flag after a message, so retries do not
+stay disabled.  Clear `my-gptel-mcp-connect--recheck' first."
+  (setq my-gptel-mcp-connect--recheck nil)
+  (condition-case err
+      (cond
+       ((my-gptel-mcp-connected-p))
+       ((my-gptel-mcp-connecting-p)
+        (my-gptel-mcp-connect--schedule-recheck))
+       (t (setq my-gptel-mcp-connect-attempted nil)))
+    (error
+     (message "my-gptel-mcp-connect: recheck failed: %s"
+              (error-message-string err))
+     (setq my-gptel-mcp-connect-attempted nil))))
 
 (defun my-gptel-mcp-connect ()
-  "Connect gptel to the Context7 MCP server."
-  (when (and (fboundp 'gptel-mcp-connect)
-             (locate-library "mcp-hub")
-             (my-context7-mcp-server))
-    (gptel-mcp-connect '("context7"))))
+  "Connect gptel to the servers registered in `mcp-hub-servers`.
+Require `mcp-hub' first so the after-load hook below has populated
+the list; stay quiet when nothing got registered, because
+`gptel-mcp-connect' signals a `user-error' on an empty list.  Start
+each server in its own call: mcp-hub only runs `gptel-mcp-connect's
+completion callback after every requested server initialized, so one
+failing or timed-out server would drop every server's tools.
+
+A server that failed is started again by the next gptel buffer
+created after the recheck allows it; connected servers are left
+alone.  Call \\[my-gptel-mcp-connect] interactively to retry
+without waiting for the recheck."
+  (interactive)
+  (when (called-interactively-p 'any)
+    (when (timerp my-gptel-mcp-connect--recheck)
+      (cancel-timer my-gptel-mcp-connect--recheck))
+    (setq my-gptel-mcp-connect--recheck nil
+          my-gptel-mcp-connect-attempted nil))
+  (when (and (not my-gptel-mcp-connect-attempted)
+             (fboundp 'gptel-mcp-connect)
+             (require 'mcp-hub nil t)
+             mcp-hub-servers)
+    (dolist (name (mapcar #'car mcp-hub-servers))
+      (gptel-mcp-connect (list name)))
+    (setq my-gptel-mcp-connect-attempted t)
+    (my-gptel-mcp-connect--schedule-recheck)))
 
 (with-eval-after-load 'gptel
   (setq gptel-backend
@@ -184,11 +356,8 @@
 
   (require 'gptel-integrations)
 
-  ;; `mcp-hub' 尚未加载, 先声明变量以免字节编译警告.
-  (defvar mcp-hub-servers)
-
   (with-eval-after-load 'mcp-hub
-    (when-let* ((server (my-context7-mcp-server)))
+    (dolist (server (my-mcp-servers))
       (add-to-list 'mcp-hub-servers server)))
 
   (add-hook 'gptel-mode-hook #'my-gptel-mcp-connect))

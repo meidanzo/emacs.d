@@ -19,6 +19,12 @@
 (defvar agent-shell-gc-store-file)
 (defvar agent-shell-permission-transient--current)
 (defvar agent-shell-dashboard-buffer-name)
+(defvar mcp-hub-servers)
+(defvar mcp-server-connections)
+;; Options defined by mcp.el; init-ai.el only declares them, so they are
+;; unbound here until mcp.el loads.  Tests that bind them need them special.
+(defvar mcp-server-start-time)
+(defvar mcp-server-wait-initial-time)
 (defvar my-agent-shell-transcript-export--process)
 
 (ert-deftest test-general ()
@@ -1931,5 +1937,317 @@ on it would signal \"Opening directory\" and abort init."
                           (list missing existing missing-notes))
                          (list existing))))
       (delete-directory directory t))))
+
+;; init-ai: gptel 的 MCP 服务器条目 (与 Claude Code 同一套服务)
+
+(ert-deftest my-mcp-servers-matches-claude-code-set ()
+  "Provide the five MCP services Claude Code uses on this machine."
+  (cl-letf (((symbol-function 'my/context7-key) (lambda () "ctx7-key"))
+            ((symbol-function 'my/firecrawl-key) (lambda () nil))
+            ((symbol-function 'executable-find)
+             (lambda (program &rest _) (concat "/fake/bin/" program))))
+    (let* ((entries (my-mcp-servers))
+           (names (sort (mapcar #'car entries) #'string<)))
+      (should (equal names '("codebase-memory-mcp" "context7" "elate"
+                             "firecrawl" "sentry")))
+      (should (equal (cdr (assoc "context7" entries))
+                     '(:command "/fake/bin/npx"
+                       :args ("-y" "@upstash/context7-mcp")
+                       :env (:CONTEXT7_API_KEY "ctx7-key")
+                       :timeout 60)))
+      (should (equal (cdr (assoc "codebase-memory-mcp" entries))
+                     '(:command "/fake/bin/codebase-memory-mcp"
+                       :timeout 600)))
+      (should (equal (cdr (assoc "elate" entries))
+                     '(:command "/fake/bin/elate" :args ("mcp")
+                       :timeout 300)))
+      (should (equal (cdr (assoc "sentry" entries))
+                     '(:command "/fake/bin/sentry" :args ("mcp")
+                       :timeout 60)))
+      (should (equal (cdr (assoc "firecrawl" entries))
+                     '(:url "https://mcp.firecrawl.dev/v2/mcp"
+                       :token nil :timeout 300)))
+      ;; Every entry must override mcp.el's request deadline: a timed-out
+      ;; tool call neither succeeds nor reports, so gptel waits forever.
+      (dolist (entry entries)
+        (should (integerp (plist-get (cdr entry) :timeout)))))))
+
+(ert-deftest my-mcp-servers-omits-context7-without-key ()
+  "A missing Context7 key drops only the context7 entry."
+  (cl-letf (((symbol-function 'my/context7-key) (lambda () nil))
+            ((symbol-function 'my/firecrawl-key) (lambda () nil))
+            ((symbol-function 'executable-find)
+             (lambda (program &rest _) (concat "/fake/bin/" program))))
+    (let ((entries (my-mcp-servers)))
+      (should-not (assoc "context7" entries))
+      (should (= (length entries) 4)))))
+
+(ert-deftest my-context7-key-nil-without-script ()
+  "Without the helper script, no Context7 key is resolved."
+  (cl-letf (((symbol-function 'file-executable-p) (lambda (_) nil)))
+    (should-not (my/context7-key))))
+
+(ert-deftest my-context7-key-nil-when-script-cannot-exec ()
+  "A helper that cannot be executed supplies no key.
+Stubbing a primitive can trigger native-compiler trampoline
+installation, which itself runs `call-process' and
+`file-executable-p', so both stubs delegate non-helper calls."
+  (let ((real-call-process (symbol-function 'call-process)))
+    (cl-letf (((symbol-function 'file-executable-p) (lambda (_) t))
+              ((symbol-function 'call-process)
+               (lambda (program infile dest display &rest args)
+                 (if (string-suffix-p "context7-api-key" program)
+                     (signal 'file-missing (list "Doing vfork" "ENOENT"))
+                   (apply real-call-process program infile dest display args)))))
+      (should-not (my/context7-key)))))
+
+(ert-deftest my-mcp-servers-survives-unrunnable-helper ()
+  "A helper that cannot be executed drops only its own server."
+  (let ((real-call-process (symbol-function 'call-process)))
+    (cl-letf (((symbol-function 'file-executable-p) (lambda (_) t))
+              ((symbol-function 'call-process)
+               (lambda (program infile dest display &rest args)
+                 (if (string-suffix-p "-api-key" program)
+                     (signal 'file-missing (list "Doing vfork" "ENOENT"))
+                   (apply real-call-process program infile dest display args))))
+              ((symbol-function 'executable-find)
+               (lambda (program &rest _) (concat "/fake/bin/" program))))
+      (let ((names (sort (mapcar #'car (my-mcp-servers)) #'string<)))
+        (should (equal names '("codebase-memory-mcp" "elate"
+                               "firecrawl" "sentry")))))))
+
+(ert-deftest my/firecrawl-key-nil-when-script-fails ()
+  "A helper that exits non-zero must not supply a key.
+Its error text must not be mistaken for the token either.  Standard
+error must be discarded rather than mixed into the output buffer."
+  (let ((real-call-process (symbol-function 'call-process))
+        stdout-buffer-p stderr-file)
+    (cl-letf (((symbol-function 'file-executable-p) (lambda (_) t))
+              ((symbol-function 'call-process)
+               (lambda (program infile dest display &rest args)
+                 (if (string-suffix-p "firecrawl-api-key" program)
+                     (progn
+                       (setq stdout-buffer-p (bufferp (car dest))
+                             stderr-file (cadr dest))
+                       (with-current-buffer (car dest)
+                         (insert "systemd-creds: access denied\n"))
+                       1)
+                   (apply real-call-process program infile dest display args)))))
+      (should-not (my/firecrawl-key)))
+    (should stdout-buffer-p)
+    (should (null stderr-file))))
+
+(ert-deftest my/firecrawl-key-nil-without-script ()
+  "Without the helper script, no Firecrawl key is resolved."
+  (cl-letf (((symbol-function 'file-executable-p) (lambda (_) nil)))
+    (should-not (my/firecrawl-key))))
+
+(ert-deftest my-firecrawl-mcp-server-uses-installed-key ()
+  "An installed key script switches Firecrawl to Bearer auth."
+  (let ((real-call-process (symbol-function 'call-process)))
+    (cl-letf (((symbol-function 'file-executable-p) (lambda (_) t))
+              ((symbol-function 'call-process)
+               (lambda (program infile dest display &rest args)
+                 (if (string-suffix-p "firecrawl-api-key" program)
+                     (progn
+                       (with-current-buffer (car dest)
+                         (insert "fc-key\n"))
+                       0)
+                   (apply real-call-process program infile dest display args)))))
+      (should (equal (cdr (my-firecrawl-mcp-server))
+                     '(:url "https://mcp.firecrawl.dev/v2/mcp"
+                       :token "fc-key" :timeout 300))))))
+
+(defmacro my-mcp-test-with-servers (servers &rest body)
+  "Run BODY with `mcp-hub-servers' bound to SERVERS, without timers.
+`my-gptel-mcp-connect' schedules a recheck with `run-with-timer'.  That
+function is replaced by one that creates an inactive timer and records
+its delay argument in the variable `recheck-delay', which the test can
+assert.  `mcp-hub-get-servers' is replaced by one that reads statuses
+from the fresh hash table `mcp-server-connections', which the test fills
+through `my-mcp-test-connect'; an unregistered server counts as
+stopped, as with mcp-hub's own function.  The mcp.el options the delay
+is computed from get fixed values, since mcp.el itself is not loaded
+here."
+  (declare (indent 1) (debug (form body)))
+  `(let ((recheck-delay nil)
+         (mcp-server-start-time 60)
+         (mcp-server-wait-initial-time 2)
+         (mcp-server-connections (make-hash-table :test #'equal))
+         (my-gptel-mcp-connect--recheck nil))
+     (cl-letf (((symbol-function 'run-with-timer)
+                (lambda (seconds &rest _)
+                  (setq recheck-delay seconds)
+                  (timer-create)))
+               ((symbol-function 'mcp-hub-get-servers)
+                (lambda ()
+                  (mapcar (lambda (server)
+                            (list :name (car server)
+                                  :status (or (gethash (car server)
+                                                       mcp-server-connections)
+                                              'stop)))
+                          mcp-hub-servers)))
+               ((symbol-function 'require)
+                (lambda (&rest _) 'mcp-hub))
+               (mcp-hub-servers ,servers)
+               (my-gptel-mcp-connect-attempted nil))
+       ,@body)))
+
+(defun my-mcp-test-connect (name status)
+  "Register connection status STATUS for the server NAME."
+  (puthash name status mcp-server-connections))
+
+(ert-deftest my-gptel-mcp-connect-skips-without-servers ()
+  "The mode hook stays quiet when no server got registered."
+  (my-mcp-test-with-servers nil
+    (let (called)
+      (cl-letf (((symbol-function 'gptel-mcp-connect)
+                 (lambda (&rest args) (push args called))))
+        (my-gptel-mcp-connect))
+      (should-not called)
+      (should-not recheck-delay))))
+
+(ert-deftest my-gptel-mcp-connect-passes-registered-names ()
+  "The hook connects each registered server in its own call.
+One failing server must not keep the others' tools from registering."
+  (my-mcp-test-with-servers '(("a" :command "x") ("b" :url "y"))
+    (let (called)
+      (cl-letf (((symbol-function 'gptel-mcp-connect)
+                 (lambda (&rest args) (push (car args) called))))
+        (my-gptel-mcp-connect))
+      (should (equal (nreverse called) '(("a") ("b"))))
+      ;; mcp.el starts a server 1s later, allows `mcp-server-start-time'
+      ;; for the handshake and waits `mcp-server-wait-initial-time'
+      ;; before listing tools.  The recheck must not run before that.
+      (should (= recheck-delay (+ 1 mcp-server-start-time
+                                  mcp-server-wait-initial-time 5)))
+      (should (timerp my-gptel-mcp-connect--recheck)))))
+
+(ert-deftest my-gptel-mcp-connect-recheck-waits-while-server-starts ()
+  "A recheck that runs while a server is starting reschedules.
+mcp.el starts servers from an idle timer, which a busy Emacs can
+delay past the fixed recheck delay.  The attempt must stay open
+until the server connects or fails."
+  (my-mcp-test-with-servers '(("a" :command "x"))
+    (let ((calls 0))
+      (cl-letf (((symbol-function 'gptel-mcp-connect)
+                 (lambda (&rest _) (cl-incf calls))))
+        (my-gptel-mcp-connect)
+        (should (= calls 1))
+        (my-mcp-test-connect "a" 'init)
+        (my-gptel-mcp-connect--recheck)
+        (should my-gptel-mcp-connect-attempted)
+        (should (timerp my-gptel-mcp-connect--recheck))
+        (should (= recheck-delay
+                   (+ 1 mcp-server-start-time
+                      mcp-server-wait-initial-time 5)))
+        ;; The next gptel buffer must still wait while it starts.
+        (my-gptel-mcp-connect)
+        (should (= calls 1))
+        ;; Once it settles as failed, a recheck allows the next retry.
+        (my-mcp-test-connect "a" 'stop)
+        (my-gptel-mcp-connect--recheck)
+        (should-not my-gptel-mcp-connect-attempted)
+        (my-gptel-mcp-connect)
+        (should (= calls 2))))))
+
+(ert-deftest my-gptel-mcp-connect-recheck-recovers-from-status-error ()
+  "A status lookup error must not leave retries disabled forever.
+The recheck reports the error and clears `my-gptel-mcp-connect-attempted'
+so the next gptel buffer tries again."
+  (my-mcp-test-with-servers '(("a" :command "x"))
+    (let (captured errored)
+      (cl-letf (((symbol-function 'mcp-hub-get-servers)
+                 (lambda () (error "status unavailable")))
+                ((symbol-function 'message)
+                 (lambda (fmt &rest args)
+                   (setq captured (apply #'format fmt args)))))
+        (setq my-gptel-mcp-connect-attempted t)
+        (condition-case err
+            (my-gptel-mcp-connect--recheck)
+          (error (setq errored err)))
+        (should-not errored)
+        (should-not my-gptel-mcp-connect-attempted)
+        (should-not my-gptel-mcp-connect--recheck))
+      (should (string-match-p "status unavailable" (or captured ""))))))
+
+(ert-deftest my-gptel-mcp-connect-does-not-retry-before-recheck ()
+  "A second gptel buffer must not restart the servers right away.
+Each attempt on a failing server spawns another failing process, so
+the mode hook waits for the recheck."
+  (my-mcp-test-with-servers '(("a" :command "x"))
+    (let ((calls 0))
+      (cl-letf (((symbol-function 'gptel-mcp-connect)
+                 (lambda (&rest _) (cl-incf calls))))
+        (my-gptel-mcp-connect)
+        (my-gptel-mcp-connect))
+      (should (= calls 1))
+      (should my-gptel-mcp-connect-attempted))))
+
+(ert-deftest my-gptel-mcp-connect-recheck-retries-failed-server ()
+  "After the recheck, a server that is not connected is tried again.
+A first attempt can fail for a temporary reason: `npx' is not on
+`exec-path' yet, or mcp.el started the server so late that the
+handshake timed out.  The next buffer must start it again."
+  (my-mcp-test-with-servers '(("a" :command "x") ("b" :url "y"))
+    (let ((calls 0))
+      (cl-letf (((symbol-function 'gptel-mcp-connect)
+                 (lambda (&rest _) (cl-incf calls))))
+        (my-gptel-mcp-connect)
+        (should (= calls 2))
+        (my-gptel-mcp-connect)             ;still waiting for the recheck
+        (should (= calls 2))
+        ;; The servers have settled: one connected, one failed.
+        (my-mcp-test-connect "a" 'connected)
+        (my-mcp-test-connect "b" 'stop)
+        (my-gptel-mcp-connect--recheck)
+        (should-not my-gptel-mcp-connect-attempted)
+        (my-gptel-mcp-connect)
+        (should (= calls 4))))))
+
+(ert-deftest my-gptel-mcp-connect-recheck-keeps-session-when-connected ()
+  "Once every server is connected there is nothing left to retry.
+The next gptel buffer must not start the servers again."
+  (my-mcp-test-with-servers '(("a" :command "x") ("b" :url "y"))
+    (let ((calls 0))
+      (cl-letf (((symbol-function 'gptel-mcp-connect)
+                 (lambda (&rest _) (cl-incf calls))))
+        (my-gptel-mcp-connect)
+        (my-mcp-test-connect "a" 'connected)
+        (my-mcp-test-connect "b" 'connected)
+        (my-gptel-mcp-connect--recheck)
+        (should my-gptel-mcp-connect-attempted)
+        (should-not my-gptel-mcp-connect--recheck)
+        (my-gptel-mcp-connect)
+        (should (= calls 2))))))
+
+(ert-deftest my-gptel-mcp-connected-p-treats-missing-connection-as-failed ()
+  "A registered server that never started counts as not connected.
+With no server registered there is nothing outstanding."
+  (my-mcp-test-with-servers '(("a" :command "x") ("b" :url "y"))
+    (my-mcp-test-connect "a" 'connected)
+    (should-not (my-gptel-mcp-connected-p))
+    (my-mcp-test-connect "b" 'connected)
+    (should (my-gptel-mcp-connected-p)))
+  (my-mcp-test-with-servers nil
+    (should (my-gptel-mcp-connected-p))))
+
+(ert-deftest my-gptel-mcp-connect-interactive-cancels-recheck ()
+  "Calling the command again cancels the recheck still pending.
+Otherwise that recheck could clear the flag of the later attempt."
+  (my-mcp-test-with-servers '(("a" :command "x"))
+    (let ((old-recheck (timer-create))
+          (new-recheck (timer-create))
+          (cancelled nil))
+      ;; A real timer object, so `timerp' holds; it is never activated.
+      (setq my-gptel-mcp-connect--recheck old-recheck)
+      (cl-letf (((symbol-function 'gptel-mcp-connect) #'ignore)
+                ((symbol-function 'cancel-timer)
+                 (lambda (timer) (push timer cancelled) timer))
+                ((symbol-function 'run-with-timer)
+                 (lambda (&rest _) new-recheck)))
+        (call-interactively #'my-gptel-mcp-connect))
+      (should (equal cancelled (list old-recheck)))
+      (should (eq my-gptel-mcp-connect--recheck new-recheck)))))
 
 (ert-run-tests-batch-and-exit)
