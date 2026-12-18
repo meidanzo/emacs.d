@@ -12,7 +12,8 @@ English | [[file:README-zh.org][中文]]
 - Vanilla key bindings and directory layout is respected
 - Works in [[https://packages.debian.org/emacs-nox][emacs-nox]] and [[http://www.putty.org/][PuTTY]]
 
-*note:* Please note that if you are not using Linux, please use [[https://github.com/redguardtoo/emacs.d#installation][redguardtoo]]'s configuration.
+*Note:* If you are not using Linux or need to use a configuration for an older version of Emacs, please use  [[https://github.com/redguardtoo/emacs.d#installation][redguardtoo]]'s  configuration. This configuration only supports version 30.1 and later.
+
 
 [[file:demo.png]]
 
