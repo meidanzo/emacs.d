@@ -30,7 +30,7 @@
   (defun my-evil-surround-prog-mode-hook-setup ()
     "Set up surround shortcuts."
     (cond
-     ((memq major-mode '(sh-mode))
+     ((derived-mode-p 'sh-mode)
       (push '(?$ . ("$(" . ")")) evil-surround-pairs-alist))
      (t
       (push '(?$ . ("${" . "}")) evil-surround-pairs-alist)))

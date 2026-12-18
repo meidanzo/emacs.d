@@ -355,7 +355,7 @@ configuration itself is not wired up)."
                    "unknown"))
           (row 'warn "tree-sitter" "this Emacs has no tree-sitter support"))
         (when (and ts (fboundp 'treesit-language-available-p))
-          (dolist (lang '(c cpp cmake python rust))
+          (dolist (lang '(c cpp cmake python rust bash))
             (if (treesit-language-available-p lang)
                 (row 'ok "grammar" "%s installed" lang)
               (row 'warn "grammar" "%s missing: %s" lang
@@ -376,10 +376,14 @@ configuration itself is not wired up)."
       (tool "python" "language server"
             (and (fboundp 'my-python-langserver-exist) (my-python-langserver-exist))
             "not found (basedpyright, pyrefly, pyright or pylsp)")
+      (tool "bash" "language server"
+            (and (fboundp 'my-bash-langserver-exist) (my-bash-langserver-exist))
+            "not found, no Bash LSP")
       ;; Other programs the layers call.
       (let (found missing)
         (dolist (program '("clang-format" "cppcheck" "gdb" "cmake" "make" "bear"
-                           "cargo" "rustfmt" "ruff" "uv" "git" "cc" "c++"))
+                           "cargo" "rustfmt" "ruff" "uv" "git" "cc" "c++"
+                           "shellcheck" "shfmt" "bats"))
           (if (executable-find program)
               (push program found)
             (push program missing)))
@@ -399,7 +403,8 @@ configuration itself is not wired up)."
           (row 'ok "packages" "all present")))
       ;; The shared-operation registry, per major mode.
       (dolist (mode '(c-mode c++-ts-mode objc-mode python-mode python-ts-mode
-                      rust-mode rust-ts-mode cmake-mode cmake-ts-mode))
+                      rust-mode rust-ts-mode cmake-mode cmake-ts-mode
+                      bash-ts-mode sh-mode))
         (let* ((operations (if (memq mode '(cmake-mode cmake-ts-mode))
                                '(build test debug lint)
                              '(build test debug lint format)))
@@ -420,7 +425,10 @@ configuration itself is not wired up)."
                         (list "rust" (bound-and-true-p my-rust-modes)
                               'my-rust-analyzer-contact)
                         (list "python" '(python-mode python-ts-mode) nil)
-                        (list "cmake" '(cmake-mode cmake-ts-mode) nil)))
+                        (list "cmake" '(cmake-mode cmake-ts-mode) nil)
+                        ;; init-bash.el installs no entry of its own; any
+                        ;; entry for its modes (Emacs 30 ships one) will do.
+                        (list "bash" (bound-and-true-p my-bash-modes) nil)))
           (let* ((modes (nth 1 check))
                  (expected (nth 2 check))
                  (entry (and modes

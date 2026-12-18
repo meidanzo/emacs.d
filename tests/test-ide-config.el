@@ -46,9 +46,13 @@ this file lives (tests/) and append \"lisp/\".")
          (list
           (lambda ()
             (dolist (file '("init-tree-sitter" "init-python" "init-cc-mode"
-                            "init-ide" "init-CIDE" "init-rust"))
+                            "init-ide" "init-CIDE" "init-rust" "init-bash"))
               (load (expand-file-name (concat file ".el") test-ide-dir)
                     nil t)))
+          ;; sh-script.el defines bash-ts-mode-map and sh-mode-map; like
+          ;; python and cc-mode below, load it after the init files so the
+          ;; keybinding code sees the same state as a real session.
+          (lambda () (require 'sh-script))
           (lambda () (provide 'init-evil))
           (lambda () (require 'python))
           (lambda () (require 'cc-mode))
@@ -76,6 +80,9 @@ this file lives (tests/) and append \"lisp/\".")
 (defvar my-cpp-company-backends)
 (defvar my-python-company-backends)
 (defvar my-rust-company-backends)
+(defvar my-bash-company-backends)
+(defvar my-bash-keymaps)
+(defvar sh-basic-offset)
 (defvar my-treesit-grammars-ready-hook)
 (defvar my-treesit-grammar-directory)
 (defvar cc-search-directories)
@@ -155,7 +162,7 @@ yields the function object, so both forms are accepted."
 
 (ert-deftest test-ide-features-provided ()
   (dolist (feature '(init-tree-sitter init-ide init-python init-CIDE
-                     init-rust init-cc-mode))
+                     init-rust init-cc-mode init-bash))
     (should (featurep feature))))
 
 (ert-deftest test-ide-operations-registered ()
@@ -301,6 +308,112 @@ yields the function object, so both forms are accepted."
         (my-rust-keymaps '(test-ide-void-map-3)))
     (eval (macroexpand-1 '(my-rust-bind-t-keys)))
     (should-not test-ide-leader-calls)))
+
+;;; Bash layer (init-bash.el)
+
+(ert-deftest test-bash-operations-registered-in-both-modes ()
+  "Both shell modes dispatch all five shared operations to the Bash commands."
+  (dolist (mode '(bash-ts-mode sh-mode))
+    (dolist (case '((build . my-bash-check) (test . my-bash-test)
+                    (debug . my-bash-debug) (lint . my-bash-lint)
+                    (format . my-bash-format)))
+      (test-ide--in-mode mode
+        (should (eq (my-ide-operation-command (car case)) (cdr case)))))))
+
+(ert-deftest test-bash-operations-reach-bash-ts-mode-through-sh-mode ()
+  "The modes registered are exactly `my-bash-modes', in Eglot's key order."
+  (should (equal my-bash-modes '(bash-ts-mode sh-mode))))
+
+(ert-deftest test-bash-company-backends-registered ()
+  "Both shell modes get the Bash company backend list."
+  (dolist (mode '(bash-ts-mode sh-mode))
+    (test-ide--in-mode mode
+      (should (equal (my-ide-company-backends) my-bash-company-backends))))
+  (should (equal my-bash-company-backends
+                 '(company-capf company-dabbrev-code company-files))))
+
+(ert-deftest test-bash-company-setup-is-buffer-local ()
+  "The company setup narrows `company-backends' in the current buffer only."
+  (with-temp-buffer
+    (setq company-backends '(global-backend))
+    (my-bash-company-setup)
+    (should (equal company-backends my-bash-company-backends))
+    (should (local-variable-if-set-p 'company-backends))))
+
+(ert-deftest test-bash-t-keys-bound-in-both-mode-maps ()
+  "The script ,t keys are bound in both shell mode maps."
+  (dolist (binding '(("tr" . my-bash-run) ("tc" . my-bash-check)
+                    ("tb" . my-bash-command)))
+    (should (test-ide--calls-binding (car binding) (cdr binding))))
+  (let ((calls (test-ide--calls-binding "tr" 'my-bash-run)))
+    (should (seq-some (lambda (args) (memq 'sh-mode-map (plist-get args :keymaps)))
+                      calls))
+    (should (seq-some (lambda (args)
+                        (memq 'bash-ts-mode-map (plist-get args :keymaps)))
+                      calls))))
+
+(ert-deftest test-bash-t-keys-not-bound-without-maps ()
+  "No binding is made while no shell mode map exists."
+  (let ((test-ide-leader-calls nil)
+        (my-bash-keymaps '(test-ide-void-map-4 test-ide-void-map-5)))
+    (eval (macroexpand-1 '(my-bash-bind-t-keys)))
+    (should-not test-ide-leader-calls)))
+
+(ert-deftest test-bash-t-keys-bind-only-existing-maps ()
+  "Only the mode maps that exist are passed to the definer."
+  (let ((test-ide-leader-calls nil)
+        (my-bash-keymaps '(sh-mode-map test-ide-void-map-6)))
+    (eval (macroexpand-1 '(my-bash-bind-t-keys)))
+    (should (equal (plist-get (car test-ide-leader-calls) :keymaps)
+                   '(sh-mode-map)))))
+
+(ert-deftest test-bash-style-hook-settings ()
+  "The style hook sets a 4-space offset and turns tabs off."
+  (with-temp-buffer
+    (setq sh-basic-offset 8
+          indent-tabs-mode t)
+    (my-bash-style-setup)
+    (should (= sh-basic-offset 4))
+    (should-not indent-tabs-mode)))
+
+(ert-deftest test-bash-style-hook-skips-temp-buffers ()
+  "Temporary buffers keep their indentation settings."
+  (let ((test-ide-temp-p t))
+    (cl-letf (((symbol-function 'my-buffer-file-temp-p)
+               (lambda () test-ide-temp-p)))
+      (with-temp-buffer
+        (setq sh-basic-offset 2
+              indent-tabs-mode t)
+        (my-bash-style-setup)
+        (should (= sh-basic-offset 2))
+        (should indent-tabs-mode)))))
+
+(ert-deftest test-bash-mode-hooks-installed ()
+  "Each shell mode hook runs the style, company, LSP and formatting setup."
+  (dolist (hook '(bash-ts-mode-hook sh-mode-hook))
+    (dolist (function '(my-bash-style-setup my-bash-company-setup
+                      my-bash-eglot-ensure my-bash-enable-apheleia))
+      (should (memq function (default-value hook))))))
+
+(ert-deftest test-bash-script-file-rejects-non-file-buffers ()
+  "The Bash commands refuse a buffer that visits no file."
+  (with-temp-buffer
+    (should-error (my-bash--script-file) :type 'user-error)))
+
+(ert-deftest test-bash-script-file-rejects-other-shells ()
+  "The Bash commands refuse a script written for a shell Bash cannot run."
+  (with-temp-buffer
+    (setq buffer-file-name "/tmp/test-ide-config-zsh.zsh"
+          sh-shell 'zsh)
+    (should-error (my-bash--script-file) :type 'user-error)))
+
+(ert-deftest test-bash-script-file-accepts-bash-dialects ()
+  "Bash, sh and dash scripts are handed to Bash."
+  (dolist (dialect '(bash sh dash))
+    (with-temp-buffer
+      (setq buffer-file-name "/tmp/test-ide-config-script.sh"
+            sh-shell dialect)
+      (should (equal (my-bash--script-file) buffer-file-name)))))
 
 (ert-deftest test-cpp-detect-build-system ()
   (dolist (case '((("CMakeLists.txt") . cmake)

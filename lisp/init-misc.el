@@ -1387,9 +1387,6 @@ If it's on, disable it and restore single window."
     (follow-mode 1)
     (message "Follow mode enabled"))))
 
-(with-eval-after-load 'apheleia
-  (push '(sh-mode . shfmt) apheleia-mode-alist))
-
 (use-package ast-grep :ensure t)
 
 ;; {{ search by pinyin initials
@@ -1517,11 +1514,12 @@ Also converts full stops to commas."
   '((rust-mode rust-ts-mode rust)
     (c-mode c-ts-mode c)
     (c++-mode c++-ts-mode cpp)
-    (typescript-mode typescript-ts-mode typescript)
-    (sh-mode bash-ts-mode bash))
+    (typescript-mode typescript-ts-mode typescript))
   "Major mode, Tree-sitter mode and grammar mappings.
 Python is deliberately absent: `my-python-remap-ts-mode' in init-python.el
-owns that remap and honors `my-python-use-ts-mode'.")
+owns that remap and honors `my-python-use-ts-mode'.  So is sh-mode:
+treesit-auto (init-tree-sitter.el) already remaps it to `bash-ts-mode'
+when the Bash grammar is available.")
 
 ;; Apply mappings when grammar is available
 (dolist (item my-treesit-mode-alist)

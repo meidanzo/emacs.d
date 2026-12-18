@@ -41,6 +41,9 @@
                              (mode . python-mode)
                              (mode . php-mode)
                              (mode . sh-mode)
+                             ;; The `mode' filter compares `major-mode' with
+                             ;; `eq', so the tree-sitter mode needs its own entry.
+                             (mode . bash-ts-mode)
                              (mode . json-mode)
                              (mode . scala-mode)
                              (mode . go-mode)

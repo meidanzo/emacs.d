@@ -161,9 +161,10 @@
   (require-init 'init-rime) ;; init-rime需要使用 site-lisp 中的 im-cursor-chg
 
   ;; Language-neutral IDE operations (set C): the shared build/test/debug/
-  ;; lint/format dispatch and LSP keys.  Must load before init-CIDE and
-  ;; init-rust, which register their implementations with my-ide-register.
-  ;; Depends on init-evil (my-comma-leader-def), loaded above.
+  ;; lint/format dispatch and LSP keys.  Must load before init-CIDE,
+  ;; init-rust and init-bash, which register their implementations with
+  ;; my-ide-register.  Depends on init-evil (my-comma-leader-def), loaded
+  ;; above.
   (require-init 'init-ide t)
 
   ;; C/C++ IDE: depends on init-utils (my-buffer-file-temp-p), init-evil
@@ -175,6 +176,11 @@
   ;; the rust grammar auto-install), init-utils, init-evil, and init-ide
   ;; (my-ide-register), all loaded above.
   (require-init 'init-rust t)
+
+  ;; Bash IDE: depends on init-tree-sitter (the Bash grammar auto-install
+  ;; and my-bash-langserver-exist), init-utils, init-evil and init-ide
+  ;; (my-ide-register), all loaded above.
+  (require-init 'init-bash t)
 
   ;; ediff configuration should be last so it can override
   ;; the key bindings in previous configuration

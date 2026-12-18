@@ -5,9 +5,9 @@
 ;; Three jobs, in one place:
 ;;   1. Tell Emacs where grammar shared libraries live.
 ;;   2. Maintain grammar recipes and auto-install missing ones once Emacs
-;;      has started and gone idle (interactive sessions only; every
-;;      grammar is installed only when its matching language server
-;;      exists).  Building a grammar
+;;      has started and gone idle (interactive sessions only; a grammar
+;;      whose spec names a language-server guard is installed only when
+;;      that server exists).  Building a grammar
 ;;      clones a repository and compiles C, so it runs in a background
 ;;      Emacs process and never freezes the session.
 ;;   3. Switch c/c++/python/rust buffers to their tree-sitter modes via
@@ -58,9 +58,12 @@ and where Emacs always looks, so grammars installed by hand land here too."
     (cmake  "https://github.com/uyha/tree-sitter-cmake"         "master"  my-cmake-langserver-exist)
     (python "https://github.com/tree-sitter/tree-sitter-python" "v0.23.6" my-python-langserver-exist)
     (rust   "https://github.com/tree-sitter/tree-sitter-rust"   "v0.23.2" my-rust-langserver-exist)
-    ;; These modes use tree-sitter for font-lock and indentation but this
-    ;; configuration starts no language server for them, so install their
-    ;; grammars unconditionally.
+    ;; The remaining modes use tree-sitter for font-lock and indentation
+    ;; without their grammar depending on a language server.
+    ;; bash: init-bash.el does start bash-language-server, but the Bash
+    ;; grammar is installed unconditionally (GUARD nil) because its
+    ;; tree-sitter font-lock and navigation should work without the server.
+    ;; typescript and tsx: this configuration starts no server for them.
     (bash       "https://github.com/tree-sitter/tree-sitter-bash"       "v0.23.3" nil nil)
     (typescript "https://github.com/tree-sitter/tree-sitter-typescript" "v0.23.2" nil "typescript/src")
     (tsx        "https://github.com/tree-sitter/tree-sitter-typescript" "v0.23.2" nil "tsx/src"))
@@ -118,6 +121,13 @@ Also used by `my-python-eglot-ensure' in init-python.el."
   "Return an installed Rust language server executable, or nil.
 Also used by `my-rust-eglot-ensure' in init-rust.el."
   (executable-find "rust-analyzer"))
+
+(defun my-bash-langserver-exist ()
+  "Return an installed Bash language server executable, or nil.
+Also used by `my-bash-eglot-ensure' in init-bash.el and by
+`my-ide-doctor-report'.  Unlike the other guards it does not gate a
+grammar install: the Bash grammar is installed without the server."
+  (executable-find "bash-language-server"))
 
 ;;; Grammar installation.
 (defcustom my-treesit-auto-install-grammars t
