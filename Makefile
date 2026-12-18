@@ -7,7 +7,7 @@ PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
 
-.PHONY: test test-matrix test-elate test-elate-dashboard test-elate-permission-viewport test-elate-manager-viewport clean githooks spellcheck compile compile-baseline install lint mutation lint-baseline
+.PHONY: test test-matrix test-elate test-elate-dashboard test-elate-permission-viewport test-elate-manager-viewport test-elate-transcript clean githooks spellcheck compile compile-baseline install lint mutation lint-baseline
 
 # Delete byte-compiled files etc.
 clean:
@@ -126,6 +126,18 @@ test-elate-permission-viewport: install
 # sandbox contract as test-elate.
 test-elate-manager-viewport: install
 	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/manager-viewport.eld" sh tests/elate/run.sh
+
+# Conclusions-only org-transcript regression: a real agent-shell session
+# driven through the real submit entry point and notification handler, with
+# a scripted ACP agent (tests/elate/mock-acp.py, needs python3 on PATH).
+# Asserts on the transcript: thought and tool-call updates never reach an
+# org transcript; user prompts and agent messages do; streamed message
+# chunks (empty, leading-newline, heading split across chunks, a "## "
+# heading in one chunk) stay byte-for-byte; a section heading never shares a
+# line with earlier text, including after a turn left the file mid-line; a
+# .md transcript stays unfiltered.  Same sandbox contract as test-elate.
+test-elate-transcript: install
+	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/transcript.eld" sh tests/elate/run.sh
 
 # Run static lint checks converted from CLAUDE.md rules
 # (tests/lint.el: parse, checkdoc baseline, dependency resolution,

@@ -31,6 +31,10 @@
   (dolist (f (directory-files-recursively (expand-file-name "lisp" sandbox)
                                           "\\.elc\\'"))
     (delete-file f))
+  ;; Scenarios reach fixtures that are not copied into the sandbox (e.g.
+  ;; tests/elate/mock-acp.py) through this real repository path.
+  (defvar my-elate-repo repo
+    "Repository root the sandboxed config was copied from.")
   (setq user-emacs-directory (file-name-as-directory sandbox))
   (load (expand-file-name "early-init.el" sandbox) nil t)
   (load (expand-file-name "init.el" sandbox) nil t))
