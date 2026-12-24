@@ -101,6 +101,10 @@
   (require-init 'init-modeline)
   (require-init 'init-utils)
   (require-init 'init-file-type)
+  ;; Loaded before init-elpa so the background grammar build overlaps the
+  ;; synchronous package installation; the tree-sitter mode package is
+  ;; enabled after init-elpa below, once it is installed.
+  (require-init 'init-tree-sitter t)
   (require-init 'init-elpa)
 
   ;; @see https://github.com/hlissner/doom-emacs/wiki/FAQ
@@ -115,7 +119,11 @@
   (require-init 'init-windows)
   (require-init 'init-javascript t)
   (require-init 'init-org t)
-  (require-init 'init-tree-sitter t) ;; 需要在 init-python 前面
+  ;; Enable the tree-sitter mode package (installed by init-elpa) at the
+  ;; position this layer used to occupy, before init-python and the
+  ;; language layers.
+  (when (fboundp 'my-treesit-enable-treesit-auto)
+    (my-treesit-enable-treesit-auto))
   (require-init 'init-python t)
   (require-init 'init-lisp t)
   (require-init 'init-yasnippet)

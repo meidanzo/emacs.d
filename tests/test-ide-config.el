@@ -740,6 +740,46 @@ yields the function object, so both forms are accepted."
     (should (equal (cddr captured)
                    (cdr (assq 'python treesit-language-source-alist))))))
 
+(ert-deftest test-treesit-langserver-guards-search-user-dirs ()
+  "Guards find servers in the user directories added after this file loads."
+  (let* ((dir (make-temp-file "treesit-guard-" t))
+         (program (expand-file-name "my-fake-langserver" dir))
+         (exec-path nil)
+         (my-treesit-guard-search-directories (list dir)))
+    (unwind-protect
+        (progn
+          (write-region "#!/bin/sh\n" nil program nil 'silent)
+          (set-file-modes program #o755)
+          (should (equal (my-treesit--langserver-executable-find
+                          "my-fake-langserver")
+                         program))
+          (should-not (my-treesit--langserver-executable-find
+                       "no-such-langserver-xyz")))
+      (delete-directory dir t))))
+
+(ert-deftest test-treesit-auto-install-respects-flags ()
+  (let ((called nil)
+        (my-treesit-auto-install-grammars t)
+        (noninteractive nil))
+    (cl-letf (((symbol-function 'my-treesit-ensure-grammars)
+               (lambda (&optional _force) (setq called t))))
+      (my-treesit-auto-install))
+    (should called))
+  (let ((called nil)
+        (my-treesit-auto-install-grammars nil)
+        (noninteractive nil))
+    (cl-letf (((symbol-function 'my-treesit-ensure-grammars)
+               (lambda (&optional _force) (setq called t))))
+      (my-treesit-auto-install))
+    (should-not called))
+  (let ((called nil)
+        (my-treesit-auto-install-grammars t)
+        (noninteractive t))
+    (cl-letf (((symbol-function 'my-treesit-ensure-grammars)
+               (lambda (&optional _force) (setq called t))))
+      (my-treesit-auto-install))
+    (should-not called)))
+
 (ert-deftest test-ide-doctor-report ()
   (let* ((rows (my-ide-doctor-report))
          (failures (seq-filter (lambda (row) (eq (car row) 'fail)) rows)))
