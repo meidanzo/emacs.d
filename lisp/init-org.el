@@ -218,8 +218,13 @@ ARG is ignored."
     (setq org-directory "~/Documents/usernote/"))
 
   ;; misc
+  ;; Org 9.8 (Emacs 31) 改名 `org-edit-src-content-indentation' ->
+  ;; `org-src-content-indentation'; Emacs 30 自带的 Org 9.7 只有旧名.
+  (if (boundp 'org-src-content-indentation)
+      (setq org-src-content-indentation 0)
+    (with-no-warnings
+      (setq org-edit-src-content-indentation 0)))
   (setq org-log-done 'time
-        org-edit-src-content-indentation 0
         org-src-fontify-natively t
         org-src-tab-acts-natively t
         org-edit-timestamp-down-means-later t
