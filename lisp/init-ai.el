@@ -30,7 +30,8 @@
 
 (use-package gptel
   :bind
-  (("C-c RET" . gptel-send))
+  (("C-c RET" . gptel-send)
+   ("C-c g" . gptel-menu))
 
   :custom
   (gptel-default-mode 'org-mode)
@@ -48,6 +49,23 @@
                (snippet . "You are a multilingual software engineer. Based on the user's request, generate clean, idiomatic code in the specified language, and briefly explain how it works.")
                (typo . "Fix typos, grammar and style of the following:")))
     (add-to-list 'gptel-directives p)))
+
+;; gptel 键位: 参照 agent-shell 的 ", c ..." evil leader 风格.
+;; `C-c g' (所有状态) 与 `, c m' (normal/visual) 打开 `gptel-menu';
+;; agent-shell 的 `, c m' 是会话模式设置, 同位置且全局 leader 该键空闲.
+;; gptel-mode buffer 内 `, c c' 发送(对应 agent-shell viewport edit 的
+;; `, c c' compose-send), 绑在 minor mode 的 evil 键映射上, 优先于全局
+;; evil-normal-state-map, 只在 gptel-mode 生效, 不遮蔽其他 buffer 的全局
+;; `,cc' 注释复制. 全局发送仍由 C-c RET 提供.
+;; 这些绑定不放进 gptel 的 `:config': `:bind' 会让 use-package 延迟加载
+;; gptel, `:config' 要到首次加载后才会执行; 这里用 minor mode 符号,
+;; 无需 gptel 预先加载.
+(with-eval-after-load 'init-evil
+  (evil-define-key '(normal visual) 'gptel-mode
+    (kbd ", c c") #'gptel-send)
+  (eval (macroexpand
+         '(my-comma-leader-def
+           "cm" #'gptel-menu))))
 
 (use-package macher
   :after gptel

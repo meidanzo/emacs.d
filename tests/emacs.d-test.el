@@ -1642,6 +1642,23 @@ suppresses a launch the throttle would allow."
   (should (eq (lookup-key evil-visual-state-map (kbd ", s d"))
               'my-agent-shell-dashboard)))
 
+(ert-deftest my-gptel-keybindings ()
+  "Bind gptel-menu and gptel-send in the agent-shell key style."
+  (should (eq (lookup-key global-map (kbd "C-c g")) 'gptel-menu))
+  (should (eq (lookup-key global-map (kbd "C-c RET")) 'gptel-send))
+  (should (eq (lookup-key evil-normal-state-map (kbd ", c m"))
+              'gptel-menu))
+  (should (eq (lookup-key evil-visual-state-map (kbd ", c m"))
+              'gptel-menu))
+  ;; The global ",cc" comment command stays intact outside gptel buffers.
+  (should (eq (lookup-key evil-normal-state-map (kbd ", c c"))
+              'evilnc-copy-and-comment-lines))
+  ;; Inside gptel-mode buffers ", c c" sends instead.
+  (dolist (state '(normal visual))
+    (should (eq (lookup-key (evil-get-minor-mode-keymap state 'gptel-mode)
+                            (kbd ", c c"))
+                'gptel-send))))
+
 (ert-deftest my-agent-shell-dashboard-requires-agent-shell-first ()
   "Load agent-shell before calling the dashboard command.
 The dashboard's autoload requires agent-shell itself; loading it
