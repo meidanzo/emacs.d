@@ -1,6 +1,7 @@
 ;;; agent-shell-org-transcript.el --- Org-mode transcripts for agent-shell  -*- lexical-binding: t; -*-
 
 ;; Copyright (C) 2024 Aleksei Korolev
+;; Modified by meidanzo <meidanzo@foxmail.com>, 2026.
 
 ;; Author: Aleksei Korolev <lllshamanlll@gmail.com>
 ;; URL: https://github.com/lllShamanlll/agent-shell-org-transcript
@@ -138,7 +139,7 @@ For example, when `org-roam-directory' is \"~/org\" and the agent is
 Claude Code:
 
   ~/org/2024-01-15-14-30-00-claude_code-a3f9.org"
-  (when-let ((dir (agent-shell--org-transcript-destination-directory)))
+  (when-let* ((dir (agent-shell--org-transcript-destination-directory)))
     (let ((agent-slug (agent-shell--org-transcript-sanitize-tag
                        (or (map-nested-elt agent-shell--state '(:agent-config :mode-line-name))
                            (map-nested-elt agent-shell--state '(:agent-config :buffer-name))
@@ -263,7 +264,7 @@ For example:
 
 (defun agent-shell--org-transcript-p ()
   "Return non-nil when the current buffer uses an org transcript file."
-  (when-let ((filepath agent-shell--transcript-file))
+  (when-let* ((filepath agent-shell--transcript-file))
     (string-suffix-p ".org" filepath)))
 
 (defun agent-shell--org-ensure-transcript-advice (orig-fun)

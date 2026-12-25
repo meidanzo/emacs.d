@@ -189,7 +189,12 @@ If USE-INDIRECT-BUFFER is t, use `indirect-buffer' to hold widen content."
 (with-eval-after-load 'uniquify
   (setq uniquify-buffer-name-style 'reverse)
   (setq uniquify-separator " • ")
-  (setq uniquify-after-kill-buffer-p t)
+  ;; Emacs 31.1 改名 `uniquify-after-kill-buffer-p' ->
+  ;; `uniquify-after-kill-buffer-flag'.
+  (if (boundp 'uniquify-after-kill-buffer-flag)
+      (setq uniquify-after-kill-buffer-flag t)
+    (with-no-warnings
+      (setq uniquify-after-kill-buffer-p t)))
   (setq uniquify-ignore-buffers-re "^\\*"))
 
 (setq-default hippie-expand-try-functions-list

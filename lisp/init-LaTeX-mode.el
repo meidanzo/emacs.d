@@ -138,7 +138,10 @@
   (setq prettify-symbols-unprettify-at-point 'right-edge)
   ;; set-fontset-font 全局副作用, 但我不在乎.
   ;; (set-fontset-font "fontset-default" '(#x10000 . #x1FFFF) "Cambria Math" nil 'prepend)
-  (set-fontset-font "fontset-default" 'mathematical "Cambria Math")
+  ;; 无 GUI 的构建 (如 CI 的无 X Emacs 30) 可能没有该函数; fboundp 守卫既避免
+  ;; 运行时 void-function, 也让 byte-compile 不再报 not known to be defined.
+  (when (fboundp 'set-fontset-font)
+    (set-fontset-font "fontset-default" 'mathematical "Cambria Math"))
   (prettify-symbols-mode)) ;; 预览tex文件, 把某些字符自动用 Unicode 符号显示.
                            ;; 须在(my-more-prettified-symbols) 之后. 否则可能不生效.
 

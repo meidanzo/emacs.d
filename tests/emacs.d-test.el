@@ -971,6 +971,9 @@ evil binds q to `evil-record-macro', shadowing the major-mode map's
 
 (ert-deftest my-agent-shell-transcript-export-command-resolves ()
   "The export command points at a real script next to app_config."
+  ;; The script lives in the sibling debian_setup checkout, which is not
+  ;; part of this repo and is absent on CI runners.
+  (skip-unless (file-directory-p (expand-file-name "~/debian_setup")))
   (should (file-exists-p (nth 1 my-agent-shell-transcript-export-command))))
 
 (defun my-test-export-process-stub (counter)
