@@ -174,7 +174,9 @@ EOF
   export HOME XDG_RUNTIME_DIR XDG_CACHE_HOME XDG_CONFIG_HOME XDG_DATA_HOME \
     TMPDIR
   unset DISPLAY EMACS_SOCKET_NAME EMACS_SERVER_FILE
-  TERM=${TERM:-xterm-256color}
+  case ${TERM:-} in
+    ''|dumb) TERM=xterm-256color ;;
+  esac
   export TERM
 
   DRIVER=$REPO/tests/startup-matrix-driver.el
@@ -320,6 +322,7 @@ run_batch() {
   _runner=$TMP/runner-batch.el
   write_runner "$_runner" batch 1 0 0
   timeout --kill-after=5 "$START_TIMEOUT" "$EMACS" --batch -Q \
+    --init-directory "$SANDBOX" \
     --eval "(setq package-user-dir \"$SANDBOX/elpa\")" \
     --eval '(setq my-ask-elpa-mirror nil)' \
     --eval '(setq my-treesit-auto-install-grammars nil)' \
