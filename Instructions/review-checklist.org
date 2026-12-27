@@ -1,0 +1,27 @@
+#+title: Emacs 配置审查约束清单
+
+本文件是审查方(/code-review, codex/ltcodex, 独立复审子代理)的项目附加约束.
+调用任何审查通道时都必须把本文件显式传给审查方, 不依赖审查方隐式加载.
+
+* 验证环境
+
+- 审查 Emacs 配置时用隔离 daemon(=make test-matrix=)或 elate 验证, 避免污染用户活会话; 需要交互行为(键, minibuffer, transient)时用 elate.
+- =make test-matrix= 里 batch/daemon 通过不等于直接启动通过: =daemonp=, =noninteractive=, =display-graphic-p= 分支只在对应模式里才执行. 例如 =lisp/init-elpa.el= 的 popup 被 =(not noninteractive)= 挡住, batch 下整段不跑, 坏掉的 popup 表单在 batch 里永远不会报错. 复审涉及这些分支时, 对照矩阵的模式逐个确认(=tests/startup-matrix.sh= 的 =check_mode= 列表).
+- 无 X 支持或无 Xvfb 时, =gui-direct=, =daemon-gui-client=, =daemon-gui-client-late= 是 SKIP 而非失败, =display-graphic-p=t= 那半分支未被验证; 矩阵结尾会打印 =unverified (GUI modes skipped)=. 需要真验证时用 =MATRIX_REQUIRE_GUI=1 make test-matrix=.
+
+* 审查输入
+
+- 审查完整的 Git diff.
+- 复审输入包含完整 diff, 被改文件全文及其 require/加载链(含 elpa 包源码), 不能只给 diff.
+
+* 检查项
+
+- 检查非预期的行为变更.
+- 检查加载顺序(依赖可解析已由 =make lint= 覆盖).
+- 检查 advice 是否仍必要, 能否用 hook/配置替代, 是否与上游修复重复.
+- 检查宏展开与加载顺序: 宏必须在调用前定义; 确认 =with-eval-after-load=, =eval-and-compile=, native-comp 的时机.
+- 检查 ERT/集成测试是否写真实配置, elpa, 网络或用户状态; 测试必须使用临时目录/沙箱并清理.
+- 涉及运行时行为的复审结论须附最小复现(ERT 或 elate 场景), 主会话复现后再采纳.
+- 检查版本条件与 =init.el= 的 minver 一致(数值以 init.el 声明为准, 文档不写死); 不得写低于 minver 的分支; 若要升级 minver, 先改 init.el 并清理旧分支.
+- 检查性能影响.
+- 报告潜在的兼容性问题.
