@@ -7,7 +7,7 @@ PROFILER =
 RM = @rm -rf
 EMACS_BATCH_OPTS = --batch -Q --debug-init --eval "(setq my-disable-idle-timer t)"
 
-.PHONY: test test-matrix test-elate test-elate-dashboard test-elate-permission-viewport test-elate-manager-viewport test-elate-transcript clean githooks spellcheck compile compile-baseline install lint mutation lint-baseline
+.PHONY: test test-matrix test-elate test-elate-dashboard test-elate-permission-viewport test-elate-manager-viewport test-elate-transcript test-elate-gptel-drawer clean githooks spellcheck compile compile-baseline install lint mutation lint-baseline
 
 # Delete byte-compiled files etc.
 clean:
@@ -138,6 +138,13 @@ test-elate-manager-viewport: install
 # .md transcript stays unfiltered.  Same sandbox contract as test-elate.
 test-elate-transcript: install
 	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/transcript.eld" sh tests/elate/run.sh
+
+# gptel drawer regression: ", c w" opens the gptel chat buffer in a focused
+# bottom side window, closes it when selected, and selects the existing window
+# instead of splitting again when it is already visible.  Same sandbox
+# contract as test-elate.
+test-elate-gptel-drawer: install
+	@ELPA_DIR="$(ELPA_DIR)" ELATE="$(ELATE)" SCENARIO="$(CURDIR)/tests/elate/gptel-drawer.eld" sh tests/elate/run.sh
 
 # Run static lint checks converted from CLAUDE.md rules
 # (tests/lint.el: parse, checkdoc baseline, dependency resolution,

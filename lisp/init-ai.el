@@ -50,9 +50,37 @@
                (typo . "Fix typos, grammar and style of the following:")))
     (add-to-list 'gptel-directives p)))
 
+;; gptel 抽屉窗口, 思路来自:
+;; https://skyefreeman.com/blog/2026/04/15/how-im-using-llms-with-emacs
+;; 未照搬原实现: 改用 side window, 复用已有 buffer/window, 不占用全局 M-RET.
+(defun my-gptel-toggle-drawer ()
+  "Toggle a bottom side window showing the gptel chat buffer.
+Reuse an existing window when the buffer is already visible; create
+the session buffer only when it does not exist."
+  (interactive)
+  (require 'gptel)
+  (let* ((name (format "*%s*"
+                       (gptel-backend-name (default-value 'gptel-backend))))
+         (buffer (or (get-buffer name) (gptel name)))
+         (window (get-buffer-window buffer)))
+    (cond
+     ((eq window (selected-window))
+      (delete-window window))
+     (window
+      (select-window window))
+     (t
+      (select-window
+       (display-buffer buffer
+                       '((display-buffer-in-side-window)
+                         (side . bottom)
+                         (slot . 0)
+                         (window-height . 0.3))))))))
+
 ;; gptel 键位: 参照 agent-shell 的 ", c ..." evil leader 风格.
 ;; `C-c g' (所有状态) 与 `, c m' (normal/visual) 打开 `gptel-menu';
 ;; agent-shell 的 `, c m' 是会话模式设置, 同位置且全局 leader 该键空闲.
+;; `, c w' (normal/visual) 开关 gptel 抽屉窗口; 全局 leader 与
+;; LaTeX/agent-shell 局部 `, c` 键均未占用 cw.
 ;; gptel-mode buffer 内 `, c c' 发送(对应 agent-shell viewport edit 的
 ;; `, c c' compose-send), 绑在 minor mode 的 evil 键映射上, 优先于全局
 ;; evil-normal-state-map, 只在 gptel-mode 生效, 不遮蔽其他 buffer 的全局
@@ -65,7 +93,8 @@
     (kbd ", c c") #'gptel-send)
   (eval (macroexpand
          '(my-comma-leader-def
-           "cm" #'gptel-menu))))
+           "cm" #'gptel-menu
+           "cw" #'my-gptel-toggle-drawer))))
 
 (use-package macher
   :after gptel

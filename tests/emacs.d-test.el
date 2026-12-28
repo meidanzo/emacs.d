@@ -1646,13 +1646,18 @@ suppresses a launch the throttle would allow."
               'my-agent-shell-dashboard)))
 
 (ert-deftest my-gptel-keybindings ()
-  "Bind gptel-menu and gptel-send in the agent-shell key style."
+  "Bind gptel-menu, gptel-send and the drawer in the agent-shell key style."
   (should (eq (lookup-key global-map (kbd "C-c g")) 'gptel-menu))
   (should (eq (lookup-key global-map (kbd "C-c RET")) 'gptel-send))
   (should (eq (lookup-key evil-normal-state-map (kbd ", c m"))
               'gptel-menu))
   (should (eq (lookup-key evil-visual-state-map (kbd ", c m"))
               'gptel-menu))
+  (should (commandp 'my-gptel-toggle-drawer))
+  (should (eq (lookup-key evil-normal-state-map (kbd ", c w"))
+              'my-gptel-toggle-drawer))
+  (should (eq (lookup-key evil-visual-state-map (kbd ", c w"))
+              'my-gptel-toggle-drawer))
   ;; The global ",cc" comment command stays intact outside gptel buffers.
   (should (eq (lookup-key evil-normal-state-map (kbd ", c c"))
               'evilnc-copy-and-comment-lines))
