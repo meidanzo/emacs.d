@@ -2032,9 +2032,11 @@ session is navigation."
   :hook (agent-shell-mode . agent-recall-track-sessions)
   :config
   (my-agent-recall-refresh-transcript-dirs)
-  ;; consult-ripgrep: 活搜索 + consult 预览; modified-desc: 恢复过的会话排最前.
+  ;; consult-ripgrep: 活搜索 + consult 预览; modified-desc: 恢复过的会话排最前;
+  ;; 搜索结果上下各显示 6 行上下文.
   (setq agent-recall-search-function 'consult-ripgrep
-        agent-recall-browse-sort 'modified-desc)
+        agent-recall-browse-sort 'modified-desc
+        agent-recall-search-context-lines 6)
   ;; 上游 0.7.0 起 `agent-recall--file-patterns-as-globs' 自带
   ;; `--glob=PATTERN' token 且按 search scope 排除 summaries, 不再需要覆盖.
   ;; 跳转/恢复会话改道到 viewport, 不走 compose 入口 (context 注入/清草稿).
