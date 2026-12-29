@@ -1,12 +1,12 @@
-#+TITLE: Python, C/C++, Rust IDE 配置说明
-#+DATE: 2026-11-18
+#+TITLE: Python, C/C++, Rust, Bash IDE 配置说明
+#+DATE: 2026-12-29
 #+OPTIONS: toc:3 num:t
 
 本文档结合当前 ~/.emacs.d 配置代码与 Development 目录的历史文档整合
-而成, 对 Python, C/C++, Rust 三个 IDE 层的设置, 用法和工作流程做出
-说明. 历史文档中的过时内容已甄别剔除; 本文档只描述当前配置的真实行为
-(全部经过本机实测: Emacs 30.1, clangd 19, rust-analyzer 1.99,
-basedpyright, neocmakelsp).
+而成, 对 Python, C/C++, Rust, Bash 四个 IDE 层的设置, 用法和工作流程
+做出说明. 历史文档中的过时内容已甄别剔除; 本文档只描述当前配置的真实
+行为 (全部经过本机实测: Emacs 30.1, clangd 19, rust-analyzer 1.99,
+basedpyright, neocmakelsp, bash-language-server, shellcheck, shfmt).
 
 * 1. 总览
 
@@ -19,7 +19,7 @@ basedpyright, neocmakelsp).
 - 语言层: Eglot + 各语言服务器, Flymake 诊断, xref 跳转, inlay
   hints, apheleia 保存时格式化.
 - 工程层: 构建/测试/调试命令, 编译数据库管理 (C/C++), venv 管理
-  (Python), cargo 命令族 (Rust).
+  (Python), cargo 命令族 (Rust), 脚本命令与测试 (Bash).
 
 ** 1.2 关键文件
 
@@ -30,16 +30,17 @@ basedpyright, neocmakelsp).
 | lisp/init-CIDE.el          | C/C++ 层: 八种构建系统后端, 编译数据库, clangd, cppcheck, GDB/LLDB |
 | lisp/init-cc-mode.el       | C/C++ 编辑层: 4 空格缩进, 头文件搜索, imenu                    |
 | lisp/init-rust.el          | Rust 层: cargo 命令族, rust-analyzer, rustfmt, rust-gdb/lldb  |
+| lisp/init-bash.el          | Bash 层: Eglot (bash-language-server), shellcheck, shfmt, run/check/lint/test/debug |
 | lisp/init-tree-sitter.el   | tree-sitter 语法库安装与 ts 模式切换                           |
 | lisp/init-company.el       | company 全局设置 (补全 UI)                                    |
 | lisp/init-evil.el          | evil 层: 逗号 leader 框架, 文本对象, 全局编辑键                |
 
-** 1.3 核心链路 (三种语言相同)
+** 1.3 核心链路 (四种语言相同)
 
-打开文件 -> 进入 tree-sitter 模式 -> Eglot 自动启动语言服务器 ->
-company 补全 (服务器优先, dabbrev/files 兜底) -> Flymake 显示诊断 ->
-保存时 apheleia 自动格式化 (空闲自动保存不触发) -> 构建/测试/调试用
-共享 ,n 键按语言分发.
+打开文件 -> 进入 tree-sitter 模式 -> Eglot 自动启动语言服务器 (缺失时
+跳过) -> company 补全 (服务器优先, dabbrev/files 兜底) -> Flymake 显示
+诊断 -> 保存时 apheleia 自动格式化 (空闲自动保存不触发) -> 构建/测试/
+调试用共享 ,n 键按语言分发.
 
 * 2. 共享基础设施 (init-ide.el)
 
@@ -48,22 +49,22 @@ company 补全 (服务器优先, dabbrev/files 兜底) -> Flymake 显示诊断 -
 每种语言层把它的实现注册到共享操作表, 同一个键在每种语言里做同一件
 事, 由当前 buffer 的主模式决定派发:
 
-| 键位 | 命令         | C/C++                  | Rust                | Python             |
-|------+--------------+------------------------+---------------------+--------------------|
-| ,nb  | build        | my-cpp-build           | my-rust-cargo-build | my-python-check    |
-| ,nc  | compile      | compile (通用)         | compile (通用)      | compile (通用)     |
-| ,nt  | test         | my-cpp-test            | my-rust-cargo-test  | my-python-test     |
-| ,nd  | debug        | my-cpp-debug           | my-rust-debug       | my-python-debug    |
-| ,nl  | lint         | my-cpp-cppcheck        | my-rust-cargo-clippy| my-python-lint     |
-| ,nf  | format       | my-cpp-format-buffer   | my-rust-format      | my-python-format   |
-| ,nr  | rename       | eglot-rename           | 同左                | 同左               |
-| ,na  | code actions | eglot-code-actions     | 同左                | 同左               |
-| ,ni  | references   | xref-find-references   | 同左                | 同左               |
-| ,ne  | reconnect    | eglot-reconnect        | 同左                | 同左               |
+| 键位 | 命令         | C/C++                  | Rust                | Python             | Bash             |
+|------+--------------+------------------------+---------------------+--------------------+------------------|
+| ,nb  | build        | my-cpp-build           | my-rust-cargo-build | my-python-check    | my-bash-check    |
+| ,nc  | compile      | compile (通用)         | compile (通用)      | compile (通用)     | compile (通用)   |
+| ,nt  | test         | my-cpp-test            | my-rust-cargo-test  | my-python-test     | my-bash-test     |
+| ,nd  | debug        | my-cpp-debug           | my-rust-debug       | my-python-debug    | my-bash-debug    |
+| ,nl  | lint         | my-cpp-cppcheck        | my-rust-cargo-clippy| my-python-lint     | my-bash-lint     |
+| ,nf  | format       | my-cpp-format-buffer   | my-rust-format      | my-python-format   | my-bash-format   |
+| ,nr  | rename       | eglot-rename           | 同左                | 同左               | 同左             |
+| ,na  | code actions | eglot-code-actions     | 同左                | 同左               | 同左             |
+| ,ni  | references   | xref-find-references   | 同左                | 同左               | 同左             |
+| ,ne  | reconnect    | eglot-reconnect        | 同左                | 同左               | 同左             |
 
 说明: ,nc 不做派发, 直接调用通用 compile (上游曾用 my-compile, 已在
 同步中删除); ,nb 在 Python 里是语法检查 (compileall), 因为 Python
-没有编译步骤.
+没有编译步骤; 在 Bash 里是 bash -n 语法检查 (不执行脚本).
 
 ** 2.2 Eglot 通用设置
 
@@ -79,7 +80,7 @@ company 补全 (服务器优先, dabbrev/files 兜底) -> Flymake 显示诊断 -
   my-ide-eglot-log-events 设为 t 打开.
 - 服务器的 capf 函数置顶 (remove-then-add, 保证 -100 深度真正生效),
   关闭托管时不会留下死 capf.
-- 诊断只用 Flymake; Flycheck 通过 my-ide-flycheck-exclude 从三种
+- 诊断只用 Flymake; Flycheck 通过 my-ide-flycheck-exclude 从四种
   语言的模式中排除 (各层共用, 与加载顺序无关).
 - eglot-managed-mode-hook 自动打开 eglot-inlay-hints-mode (服务器不
   支持时自动关闭).
@@ -302,12 +303,64 @@ rustup 工具链 (cargo, rustc, rustfmt, clippy), rust-analyzer, 调试用
 rust-gdb / rust-lldb 或 gdb / lldb. tree-sitter rust 语法库由配置自动
 安装 (有 rust-analyzer 时).
 
-* 6. tree-sitter 基础设施 (init-tree-sitter.el)
+* 6. Bash 层 (init-bash.el)
+
+** 6.1 设置
+
+- 主模式: bash-ts-mode (语法库可用时由 treesit-auto 从 sh-mode 重映射),
+  回退 sh-mode; 两种模式配置相同 (都继承 sh-base-mode).
+- 缩进: 4 空格, 无 Tab; 缩进仍用 sh-mode 的 SMIE (sh-basic-offset),
+  tree-sitter 只负责 font-lock 和导航.
+- 方言: sh-mode 也编辑 zsh/ksh 等脚本. 交给 Bash 的命令 (,tr 运行,
+  ,tc/,nb 检查, ,nd 调试) 与 shfmt 格式化只接受 bash/sh/dash;
+  shellcheck 按 sh-shell 传 -s 方言, 支持 bash/sh/dash/ksh/pdksh/mksh;
+  其它方言拒绝运行和格式化, 不影响编辑与 shellcheck.
+- 项目检测: 复用 project.el 的项目根; 不属于项目时用当前文件所在目录.
+- LSP: Eglot + bash-language-server, 用 Emacs 30 自带的
+  eglot-server-programs 条目, 配置不另加; 非文件/临时 buffer 或服务器
+  未安装时不启动, 补全由 dabbrev 兜底.
+- 补全: company-capf + company-dabbrev-code + company-files.
+- 格式化: apheleia + shfmt, 保存时触发.
+- 诊断: Flymake + shellcheck (sh-mode 自带) + bash-language-server;
+  排除 Flycheck.
+- 脚本命令都在项目根的编译 buffer (comint 模式) 里运行: 错误消息可
+  点击跳转, buffer 接受 stdin, 可驱动读取输入的脚本.
+
+** 6.2 语言专属键位 (,t 前缀)
+
+| 键位 | 命令            | 用途                                    |
+|------+-----------------+-----------------------------------------|
+| ,tr  | my-bash-run     | bash 运行当前脚本 (前缀参数传脚本参数)   |
+| ,tc  | my-bash-check   | bash -n 语法检查 (不执行)                |
+| ,tb  | my-bash-command | 任意项目命令 (项目根执行)                |
+
+共享键: ,nb 同 ,tc (bash -n); ,nt 用 bats 跑项目根下全部 *.bats (跳过
+隐藏目录与 node_modules, 前缀参数传 bats 参数); ,nd 用 bash -x 跟踪
+执行 (前缀参数传脚本参数); ,nl 用 shellcheck 检查当前脚本; ,nf 用
+apheleia + shfmt 格式化当前 buffer.
+
+** 6.3 工作流程
+
+1. 日常: 打开 .sh -> bash-ts-mode + bash-language-server 自动启动 ->
+   company 补全 -> 保存时 shfmt 格式化 -> Flymake/shellcheck 诊断 ->
+   ,tr 运行 -> ,nt 跑 Bats -> ,nl shellcheck -> ,nd 跟踪执行.
+2. 缺 bash-language-server 时只少 LSP 补全与跳转, dabbrev 兜底; 缺
+   shellcheck 时 ,nl 提示未安装; 缺 bats 时 ,nt 提示未安装; 非
+   bash/sh/dash 脚本拒绝运行和格式化 (zsh 等仍可用 shellcheck 检查).
+
+** 6.4 需要的系统程序
+
+必需: shellcheck, shfmt. 可选: bash-language-server, bats. tree-sitter
+bash 语法库由配置自动安装 (没有 bash-language-server 也安装).
+
+* 7. tree-sitter 基础设施 (init-tree-sitter.el)
 
 - 语法库 (.so) 装在 ~/.emacs.d/tree-sitter, 自动加入加载路径.
-- c / cpp / cmake / python / rust 五个语法库有配方, 每个配方带语言
-  服务器守卫 (没装 clangd 就不装 c/cpp 语法库; cmake 语法库同理).
-  启动后空闲时 (仅交互会话) 自动安装缺失的语法库.
+- c / cpp / cmake / python / rust / bash / typescript / tsx 语法库有配
+  方; 除 bash, typescript, tsx 外各配方带语言服务器守卫 (没装 clangd
+  就不装 c/cpp 语法库; cmake 语法库同理). bash 语法库无条件安装 (没有
+  bash-language-server 也能用 font-lock 和导航); typescript/tsx 本配置
+  不起语言服务器. 启动后空闲时 (仅交互会话) 自动安装缺失的语法库.
 - 安装默认在后台 Emacs 子进程里 git clone + 编译, 不冻结会话; 每个
   配方按当前 tree-sitter ABI 版本选修订 (ABI<15 用固定 tag, ABI>=15
   用 master).
@@ -317,7 +370,7 @@ rust-gdb / rust-lldb 或 gdb / lldb. tree-sitter rust 语法库由配置自动
 - treesit-auto 全局启用: 语法库出现即自动切换对应 ts 模式; 其自带
   的下载安装关闭 (treesit-auto-install nil), 打开文件永不触发下载.
 
-* 7. 通用编辑增强 (与三个语言层配合)
+* 8. 通用编辑增强 (与四个语言层配合)
 
 | 类别    | 正在使用                                                                                             | 未使用                 |
 |---------+------------------------------------------------------------------------------------------------------+------------------------|
@@ -331,12 +384,13 @@ rust-gdb / rust-lldb 或 gdb / lldb. tree-sitter rust 语法库由配置自动
 常用导航键: ,vv 或 M-. 跳定义, M-, 跳回, C-M-, 再跳回, ,ii 符号大纲,
 ,hh 折叠, ,wf 显示所在函数, C-] ctags 兜底跳转.
 
-* 8. 系统依赖清单 (汇总)
+* 9. 系统依赖清单 (汇总)
 
 | 语言   | 必需                                              | 可选                                                                                                                                             |
 |--------+---------------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------|
 | C/C++  | 编译器, clangd, clang-format                      | cmake/make/meson/ninja/xmake (按项目), bear (Make/Ninja), gdb/lldb, cppcheck, universal-ctags, neocmakelsp 或 cmake-language-server (CMake 文件) |
 | Rust   | rustup 工具链, rust-analyzer                      | rust-gdb/rust-lldb                                                                                                                               |
 | Python | basedpyright 或 pyrefly 或 pyright 或 pylsp, ruff | uv, pytest                                                                                                                                       |
+| Bash   | shellcheck, shfmt                                 | bash-language-server, bats                                                                                                                       |
 | Emacs  | 29.1+ (建议 30.1+), tree-sitter 支持              | -                                                                                                                                                |
 
