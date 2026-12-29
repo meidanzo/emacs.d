@@ -78,3 +78,4 @@ tree-sitter/
 python-venv/
 cmd-rewind-sessions/
 /agent-shell/
+agent-recall/
