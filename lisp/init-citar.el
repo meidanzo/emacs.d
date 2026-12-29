@@ -33,6 +33,7 @@
   (interactive "P")
   ;; citar 1.4.0 omits `interactive' from its adapter; make this command
   ;; available both to CDLaTeX's funcall and to normal interactive dispatch.
+  (require 'citar-latex)
   (citar-latex-insert-edit arg))
 
 (defun my-citar-open-pdf-zathura (file)
@@ -40,12 +41,15 @@
   (start-process "zathura" "*citar-zathura*"
                  (or (executable-find "zathura") "zathura") file))
 
-;; `citar-latex' has to be loaded before setting its :safe 'always options:
-;; setting those names first creates lexical variables, and a later defcustom
-;; cannot turn them into special variables.  Other citar libraries stay lazy.
-(require 'citar-latex)
+;; Preserve the `:safe 'always' properties the citar-latex defcustoms would
+;; otherwise only provide once the library is loaded.
+(put 'citar-latex-prompt-for-cite-style 'safe-local-variable 'always)
+(put 'citar-latex-default-cite-command 'safe-local-variable 'always)
 
-(setq citar-bibliography
+;; citar and citar-latex load lazily, so set their options with
+;; `setq-default': it assigns the global default without creating lexical
+;; variables, and the later defcustoms keep the already-bound values.
+(setq-default citar-bibliography
       (my-citar-existing-paths
        '("~/Documents/math/LaTeX/Zotero-Library/Ref-setting/Main.bib"))
       citar-library-paths
@@ -69,6 +73,8 @@
       citar-latex-prompt-for-cite-style nil
       citar-default-action #'citar-insert-citation)
 
+(add-hook 'LaTeX-mode-hook #'citar-capf-setup)
+
 (with-eval-after-load 'citar
   ;; Preserve the old file and note glyphs without dropping link/cited icons.
   (setq citar-indicators
@@ -78,7 +84,6 @@
               (citar-indicator-create
                :symbol "✎" :function #'citar-has-notes :tag "has:notes")
               citar-indicator-cited))
-  (add-hook 'LaTeX-mode-hook #'citar-capf-setup)
   (require 'citar-embark))
 
 (with-eval-after-load 'citar-embark

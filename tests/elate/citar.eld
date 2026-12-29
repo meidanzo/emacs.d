@@ -10,9 +10,12 @@
                             (featurep 'init-LaTeX-mode)
                             (featurep 'init-citar))"
          :timeout 90)
-  (:assert (:eval "(and (featurep 'citar-latex)
-                        (featurep 'citar-embark)
-                        (null citar-notes-paths))"))
+  (:assert (:eval "(and (featurep 'init-citar)
+                        (null citar-notes-paths)
+                        (not (featurep 'citar))
+                        (not (featurep 'citar-latex))
+                        (not (featurep 'citar-embark))
+                        (not (featurep 'tex)))"))
 
   (:comment "Create a real .tex file, local bibliography, and library PDF.")
   (:eval "(progn
@@ -42,6 +45,9 @@
   (:wait "idle")
   (:assert (:eval "(and (derived-mode-p 'LaTeX-mode 'latex-mode)
                         (bound-and-true-p cdlatex-mode)
+                        (featurep 'citar)
+                        (featurep 'citar-embark)
+                        (not (featurep 'citar-latex))
                         (memq #'citar-capf completion-at-point-functions)
                         (eq (citar--get-major-mode-function 'insert-edit)
                             #'citar-latex-insert-edit))"))
@@ -59,6 +65,10 @@
   (:assert (:eval "(string-match-p
                     (regexp-quote \"\\\\cite{Knuth1997}\")
                     (buffer-string))"))
+  (:assert (:eval "(and (featurep 'citar-latex)
+                        (null citar-latex-prompt-for-extra-arguments)
+                        (equal citar-latex-default-cite-command \"cite\")
+                        (null citar-latex-prompt-for-cite-style))"))
 
   (:comment "The leader binding edits in a second entry that has no PDF.")
   (:eval "(evil-normal-state)")

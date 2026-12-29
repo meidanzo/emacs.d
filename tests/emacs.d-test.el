@@ -2351,6 +2351,7 @@ on it would signal \"Opening directory\" and abort init."
 (ert-deftest my-citar-latex-insert-citation-without-prompts ()
   "Citar inserts comma-separated keys in an unadorned \\cite command."
   (require 'latex)
+  (require 'citar-latex)
   (with-temp-buffer
     (LaTeX-mode)
     (let ((citar-latex-prompt-for-extra-arguments nil)
@@ -2358,6 +2359,24 @@ on it would signal \"Opening directory\" and abort init."
           (citar-latex-prompt-for-cite-style nil))
       (citar-latex-insert-citation '("Knuth1997" "Alice13")))
     (should (equal (buffer-string) "\\cite{Knuth1997,Alice13}"))))
+
+(ert-deftest my-citar-latex-insert-edit-loads-adapter ()
+  "The cte entry point loads citar-latex on demand."
+  (let ((orig-require (symbol-function 'require))
+        requested
+        called-with)
+    (cl-letf (((symbol-function 'require)
+               (lambda (feature &rest args)
+                 (if (eq feature 'citar-latex)
+                     (setq requested t)
+                   (apply orig-require feature args))))
+              ((symbol-function 'citar-latex-insert-edit)
+               (lambda (&optional arg)
+                 (setq called-with arg)
+                 'inserted)))
+      (should (eq (my-citar-latex-insert-edit 4) 'inserted)))
+    (should requested)
+    (should (equal called-with 4))))
 
 (ert-deftest my-citar-open-pdf-zathura-starts-viewer ()
   "The external bibliography opener invokes zathura with the target file."
