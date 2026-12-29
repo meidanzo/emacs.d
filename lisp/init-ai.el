@@ -524,19 +524,24 @@ without waiting for the recheck."
 ;; 当前 buffer 的 `agent-shell--context' 填进 viewport. 在 manager/
 ;; dashboard 里, 那正是当前会话行, 会清空视图或追加进草稿; 导航必须
 ;; 复用/创建 viewport 后直接显示, 不要经过这个入口.
+(defun my/agent-shell--viewport-for (shell-buffer)
+  "Return SHELL-BUFFER's viewport, creating it if needed.
+Reuse an existing viewport as-is.  When none exists, create one and
+render the last interaction if the shell has history.  Does not display."
+  (or (agent-shell-viewport--buffer :shell-buffer shell-buffer
+                                    :existing-only t)
+      (let ((viewport (agent-shell-viewport--buffer :shell-buffer shell-buffer)))
+        (when (with-current-buffer shell-buffer
+                (shell-maker-history-position))
+          (with-current-buffer viewport
+            (agent-shell-viewport-view-last)))
+        viewport)))
+
 (defun my/agent-shell--show-viewport (shell-buffer)
   "Show SHELL-BUFFER's viewport without composing into it.
 Reuse an existing viewport as-is.  When none exists, create one and
 render the last interaction if the shell has history."
-  (let ((viewport (agent-shell-viewport--buffer :shell-buffer shell-buffer
-                                                :existing-only t)))
-    (unless viewport
-      (setq viewport (agent-shell-viewport--buffer :shell-buffer shell-buffer))
-      (when (with-current-buffer shell-buffer
-              (shell-maker-history-position))
-        (with-current-buffer viewport
-          (agent-shell-viewport-view-last))))
-    (agent-shell--display-buffer viewport)))
+  (agent-shell--display-buffer (my/agent-shell--viewport-for shell-buffer)))
 
 ;; `agent-shell-goto-last-interaction' 用 `comint-last-input-start' 定位最后
 ;; 一轮, 但恢复会话的历史是由通知回放渲染的, 不经过 `comint-send-input';
@@ -682,6 +687,50 @@ fall back to the first window of the manager's frame that
         (my/agent-shell-goto-viewport buffer)
       (apply orig args))))
 
+(defun my/agent-shell-dashboard--viewport-visible-p (shell-buffer)
+  "Return non-nil when SHELL-BUFFER's viewport is visible."
+  (and (bound-and-true-p agent-shell-prefer-viewport-interaction)
+       (fboundp 'agent-shell-viewport--buffer)
+       (when-let* ((viewport (agent-shell-viewport--buffer
+                              :shell-buffer shell-buffer :existing-only t)))
+         (get-buffer-window viewport 'visible))))
+
+(defun my/agent-shell-dashboard-record-activity (orig &rest args)
+  "Advice for `agent-shell-dashboard--record-activity'.
+Apply ORIG to ARGS, then with viewport interaction the shell buffer
+stays hidden while the viewport is on screen; do not mark its activity
+unseen in that case."
+  (prog1 (apply orig args)
+    (when (and (boundp 'agent-shell-dashboard--unseen)
+               (my/agent-shell-dashboard--viewport-visible-p (current-buffer)))
+      (remhash (current-buffer) agent-shell-dashboard--unseen))))
+
+(defun my/agent-shell-dashboard--mark-viewport-shell-seen (&optional window)
+  "Mark the shell seen when WINDOW's buffer is its viewport.
+WINDOW may be a window, a frame (meaning its selected window) or
+nil (meaning the selected window)."
+  (when-let* ((window (cond
+                       ((windowp window) window)
+                       ((frame-live-p window)
+                        (frame-selected-window window))
+                       (t (selected-window))))
+              ((window-live-p window))
+              (viewport (window-buffer window))
+              (shell (and (bound-and-true-p agent-shell-prefer-viewport-interaction)
+                          (fboundp 'agent-shell-viewport--shell-buffer)
+                          (ignore-errors
+                            (agent-shell-viewport--shell-buffer viewport)))))
+    (when (my/agent-shell-shell-buffer-p shell)
+      (agent-shell-dashboard--mark-seen shell))))
+
+(defun my/agent-shell-dashboard-track-seen (orig &optional window)
+  "Advice for `agent-shell-dashboard--track-seen'.
+Call ORIG with WINDOW, then also mark the shell seen when the selected
+window shows its viewport.  WINDOW may be a frame because the default
+value of `window-selection-change-functions' passes a frame."
+  (funcall orig window)
+  (my/agent-shell-dashboard--mark-viewport-shell-seen window))
+
 (defun my/agent-shell-start-viewport (orig &rest args)
   "Advice for `agent-shell-start' and `agent-shell-resume-session'.
 Call ORIG with ARGS, then display the viewport instead of the shell.
@@ -709,7 +758,16 @@ leave the display to `my/agent-shell-goto-viewport'."
               #'my/agent-shell-manager-goto-viewport))
 (with-eval-after-load 'agent-shell-dashboard
   (advice-add 'agent-shell-dashboard-open :around
-              #'my/agent-shell-dashboard-open-viewport))
+              #'my/agent-shell-dashboard-open-viewport)
+  (advice-add 'agent-shell-dashboard--record-activity :around
+              #'my/agent-shell-dashboard-record-activity)
+  (advice-add 'agent-shell-dashboard--track-seen :around
+              #'my/agent-shell-dashboard-track-seen)
+  ;; `window-selection-change-functions' 只在被选中的窗口对象变化时触发;
+  ;; 同一窗口里经 switch-to-buffer 或 `my/agent-shell-goto-viewport' 到达
+  ;; viewport 不触发它, 由 buffer-change 钩子补上这条路径(传入 frame).
+  (add-hook 'window-buffer-change-functions
+            #'my/agent-shell-dashboard--mark-viewport-shell-seen))
 (with-eval-after-load 'agent-shell
   (advice-add 'agent-shell-goto-last-interaction :around
               #'my/agent-shell-goto-last-interaction)
@@ -749,6 +807,20 @@ viewport behaves exactly as it would without this configuration."
   (setq-local bookmark-make-record-function
               #'my/agent-shell-links-viewport-bookmark-make-record))
 
+(defun my/agent-shell-links-display-buffer (orig buffer)
+  "Advice for `agent-shell-links--display-buffer': navigate, don't compose.
+When BUFFER is a shell buffer and viewport interaction is enabled,
+reuse or create its viewport like the other navigation entries instead
+of composing.  Upstream shows an existing session through
+`agent-shell-viewport--show-buffer', the compose entry, which injects
+the caller's context (for example the Org buffer a link was followed
+from) and can replace a view with an empty compose buffer.  Otherwise
+fall back to ORIG."
+  (if (and agent-shell-prefer-viewport-interaction
+           (my/agent-shell-shell-buffer-p buffer))
+      (my/agent-shell-goto-viewport buffer)
+    (funcall orig buffer)))
+
 (use-package agent-shell-links
   :vc (:url "https://github.com/meidanzo/agent-shell-links.el" :rev :newest)
   :after agent-shell
@@ -758,6 +830,9 @@ viewport behaves exactly as it would without this configuration."
   ;; viewport 里同样记录会话 (见 `my/agent-shell-links-current-session').
   (advice-add 'agent-shell-links--current-session :around
               #'my/agent-shell-links-current-session)
+  ;; 打开已有会话时走安全 viewport 导航, 不经过 compose 入口.
+  (advice-add 'agent-shell-links--display-buffer :around
+              #'my/agent-shell-links-display-buffer)
   (with-eval-after-load 'agent-shell-viewport
     (dolist (hook '(agent-shell-viewport-view-mode-hook
                     agent-shell-viewport-edit-mode-hook))
@@ -777,15 +852,140 @@ viewport behaves exactly as it would without this configuration."
 ;;; agent-shell dot 文件位置: 按项目名放到 ~/.cache/agent-shell/ 下
 ;; (如 ~/proj/foo 里 → ~/.cache/agent-shell/foo/screenshots), 替代默认的
 ;; <项目>/.agent-shell/, 避免把截图/转录等数据写进项目目录.
+(defvar my-agent-shell-data-directory "~/.cache/agent-shell"
+  "Root directory for `my/agent-shell-dot-subdir' data.
+Changing it moves the cache layout; transcript discovery and
+`my/agent-shell-dot-subdir' both follow this variable.")
+
 (defun my/agent-shell-dot-subdir (subdir)
-  "Return ~/.cache/agent-shell/<project>/SUBDIR for agent-shell data."
+  "Return <data-directory>/<project>/SUBDIR for agent-shell data."
   (expand-file-name
-   (file-name-concat "~/.cache/agent-shell"
+   (file-name-concat my-agent-shell-data-directory
                      (file-name-nondirectory
                       (directory-file-name (agent-shell-cwd)))
                      subdir)))
 (with-eval-after-load 'agent-shell
   (setq agent-shell-dot-subdir-function #'my/agent-shell-dot-subdir))
+
+;;; transcript 目录发现: 跟随 `agent-shell-dot-subdir-function'
+;; dashboard 的 Recent sessions 与 agent-recall 共用这套发现逻辑.
+;; 1. 对候选项目根目录调用 `agent-shell-dot-subdir-function'
+;;    (未定制时即 core 默认的 <项目>/.agent-shell/transcripts).
+;; 2. 只要 `<data-directory>' 存在就扫描 `<data-directory>/*/transcripts',
+;;    这样不在最近项目列表里的历史项目仍能找到 (保持旧 dashboard 行为),
+;;    切回默认 resolver 或自定义 lambda 时也不会丢失缓存里的转录.
+;; 3. 始终保留旧布局 `<项目>/.agent-shell/transcripts' 与 org-transcript
+;;    的回退目录, 使 `agent-shell-dot-subdir-function' 保持默认时功能不变.
+(defun my-agent-shell--project-roots ()
+  "Return candidate project root directories for transcript discovery."
+  (delete-dups
+   (delq nil
+         (append
+          (when (fboundp 'projectile-relevant-known-projects)
+            (ignore-errors (funcall 'projectile-relevant-known-projects)))
+          (when (fboundp 'agent-shell-buffers)
+            (ignore-errors
+              (mapcar (lambda (buffer)
+                        (and (buffer-live-p buffer)
+                             (buffer-local-value 'default-directory buffer)))
+                      (agent-shell-buffers))))
+          (list default-directory
+                (when (fboundp 'project-current)
+                  (ignore-errors
+                    (when-let* ((project (funcall 'project-current)))
+                      (funcall 'project-root project)))))))))
+
+;; agent-shell 定义; 此处只声明为 special, 让下面的 let 动态绑定生效.
+(defvar agent-shell-cwd-function)
+
+(defun my-agent-shell--dot-subdir-for-root (root subdir)
+  "Resolve SUBDIR under project ROOT using `agent-shell-dot-subdir-function'.
+Falls back to the core default resolver when the function is unset.
+Returns nil when resolution fails or produces no directory."
+  (let* ((resolver
+          (cond
+           ((and (boundp 'agent-shell-dot-subdir-function)
+                 (functionp agent-shell-dot-subdir-function))
+            agent-shell-dot-subdir-function)
+           ((fboundp 'agent-shell--dot-subdir-in-repo)
+            #'agent-shell--dot-subdir-in-repo)))
+         ;; `agent-shell-cwd' 在 shell 之外优先用 `agent-shell-cwd-function',
+         ;; 不摘掉的话每个 ROOT 都解析到该函数的当前返回值而非 ROOT 本身.
+         (agent-shell-cwd-function nil)
+         (default-directory (file-name-as-directory (expand-file-name root))))
+    (when resolver
+      (ignore-errors
+        (let ((dir (funcall resolver subdir)))
+          (and (stringp dir)
+               (not (string-empty-p (string-trim dir)))
+               (expand-file-name dir)))))))
+
+(defun my-agent-shell--cache-transcript-dirs (&optional root)
+  "Return transcript directories under cache ROOT's project directories.
+ROOT defaults to `my-agent-shell-data-directory'.  Dot-directories are
+admitted while `.` and `..' are skipped."
+  (let ((root (expand-file-name (or root
+                                    my-agent-shell-data-directory))))
+    (when (file-directory-p root)
+      (delq nil
+            (mapcar
+             (lambda (project)
+               (let ((dir (expand-file-name "transcripts" project)))
+                 (and (file-directory-p dir)
+                      (directory-file-name dir))))
+             (directory-files root t "\\`\\(?:[^.]\\|\\.[^.]\\)" t))))))
+
+(defun my-agent-shell--org-transcript-fallback-directory ()
+  "Return the org-transcript fallback directory, or nil when following dot-subdir.
+Mirror the package's precedence in
+`agent-shell--org-transcript-destination-directory': org transcripts
+follow the dot-subdir function only when
+`agent-shell-org-transcript-use-agent-shell-dot-subdir' is non-nil and
+`agent-shell-dot-subdir-function' is customized (not the core default
+`agent-shell--dot-subdir-in-repo').  Otherwise the package writes to
+`agent-shell-org-transcript-directory' when set, otherwise
+`org-roam-directory'."
+  (unless (and (boundp 'agent-shell-org-transcript-use-agent-shell-dot-subdir)
+               (symbol-value 'agent-shell-org-transcript-use-agent-shell-dot-subdir)
+               (if (fboundp 'agent-shell--org-transcript-dot-subdir-customized-p)
+                   (funcall 'agent-shell--org-transcript-dot-subdir-customized-p)
+                 ;; org-transcript 未加载时复制它的 customized-p 判定.
+                 (and (boundp 'agent-shell-dot-subdir-function)
+                      (functionp agent-shell-dot-subdir-function)
+                      (not (eq agent-shell-dot-subdir-function
+                               #'agent-shell--dot-subdir-in-repo)))))
+    (or (and (boundp 'agent-shell-org-transcript-directory)
+             (symbol-value 'agent-shell-org-transcript-directory))
+        (and (boundp 'org-roam-directory)
+             (symbol-value 'org-roam-directory)))))
+
+(defun my-agent-shell-transcript-dirs ()
+  "Return existing agent-shell transcript directories to scan.
+Resolves `agent-shell-dot-subdir-function' per candidate project root,
+scans every project under `my-agent-shell-data-directory' when it
+exists, and keeps legacy `.agent-shell/transcripts' directories plus the
+org-transcript fallback directory so an uncustomized
+`agent-shell-dot-subdir-function' keeps working."
+  (let* ((roots (my-agent-shell--project-roots))
+         (resolved
+          (delq nil
+                (mapcar (lambda (root)
+                          (my-agent-shell--dot-subdir-for-root
+                           root "transcripts"))
+                        roots)))
+         (cache (my-agent-shell--cache-transcript-dirs))
+         (legacy (mapcar (lambda (root)
+                           (expand-file-name ".agent-shell/transcripts"
+                                             (expand-file-name root)))
+                         roots))
+         (fallback (list (my-agent-shell--org-transcript-fallback-directory)))
+         (upstream (when (fboundp 'agent-shell-dashboard--transcript-dirs)
+                     (ignore-errors
+                       (agent-shell-dashboard--transcript-dirs)))))
+    (delete-dups
+     (mapcar #'directory-file-name
+             (seq-filter #'file-directory-p
+                         (delq nil (append cache resolved legacy fallback upstream)))))))
 
 ;;; agent-shell 键位 (migrated from ~/.custom.el)
 ;; evil 的 normal/visual 态按键优先于 major-mode map, 会遮蔽包自带的 TAB/r/R/+/-/q
@@ -1204,6 +1404,22 @@ is the wrapped writer."
   (when (fboundp 'my-switch-to-workspace-containing-buffer)
     (my-switch-to-workspace-containing-buffer buffer)))
 
+(defun my/agent-shell-attention-visit-other-window-viewport (orig &rest args)
+  "Advice for `agent-shell-attention-dashboard-visit-other-window'.
+Call ORIG with ARGS when not using a viewport.  Otherwise prefer the
+session's viewport in another window: upstream switches to the shell
+buffer directly, bypassing the `display-buffer' action that the other
+attention jumps route through."
+  (let ((buffer (ignore-errors (funcall 'tabulated-list-get-id))))
+    (if (and agent-shell-prefer-viewport-interaction
+             (my/agent-shell-shell-buffer-p buffer))
+        (let ((agent-shell-attention--dashboard-preserve-row t))
+          (run-hook-with-args 'agent-shell-attention-before-jump-hook buffer)
+          (unless (agent-shell-attention--permission-pending-p buffer)
+            (agent-shell-attention--clear-buffer buffer))
+          (switch-to-buffer-other-window (my/agent-shell--viewport-for buffer)))
+      (apply orig args))))
+
 ;;; ---------- 2. agent-shell-attention：模式栏指示器 ----------
 (use-package agent-shell-attention
   :vc (:url "https://github.com/ultronozm/agent-shell-attention.el" :rev :newest)
@@ -1245,6 +1461,10 @@ is the wrapped writer."
   ;; 跳转前切到会话所在的 workspace（函数未定义时静默跳过）
   (add-hook 'agent-shell-attention-before-jump-hook
             #'my/agent-shell-attention-switch-workspace)
+
+  ;; dashboard 的 o (other-window) 直接 switch-to-buffer 到 shell; 改道 viewport.
+  (advice-add 'agent-shell-attention-dashboard-visit-other-window :around
+              #'my/agent-shell-attention-visit-other-window-viewport)
 
   (agent-shell-attention-mode 1))
 
@@ -1389,25 +1609,10 @@ none, so `:id' is nil and the dashboard falls back to opening FILE."
 
 (defun my/agent-shell-dashboard--transcript-dirs ()
   "Return transcript directories to scan.
-Covers the customized `agent-shell-dot-subdir-function' location
-\(~/.cache/agent-shell/<project>/transcripts) and the legacy
-`<project>/.agent-shell/transcripts' dirs the dashboard discovers.
-The cache-root regexp deliberately admits dot-directories such as
-`.emacs.d' while skipping `.` and `..'."
-  (let* ((cache-root (expand-file-name "~/.cache/agent-shell"))
-         (cache-dirs
-          (when (file-directory-p cache-root)
-            (let (dirs)
-              (dolist (project (directory-files
-                                cache-root t "\\`\\(?:[^.]\\|\\.[^.]\\)" t))
-                (let ((dir (expand-file-name "transcripts/" project)))
-                  (when (file-directory-p dir)
-                    (push dir dirs))))
-              dirs)))
-         (legacy (when (fboundp 'agent-shell-dashboard--transcript-dirs)
-                   (ignore-errors
-                     (agent-shell-dashboard--transcript-dirs)))))
-    (delete-dups (append cache-dirs legacy))))
+Delegates to `my-agent-shell-transcript-dirs' so the dashboard follows
+`agent-shell-dot-subdir-function', the cache layout, legacy
+`.agent-shell/transcripts' directories, and the org-transcript fallback."
+  (my-agent-shell-transcript-dirs))
 
 (defun my/agent-shell-dashboard--recent-sessions ()
   "Return recent sessions from cache and legacy transcript dirs.
@@ -1643,8 +1848,8 @@ call, which renders the dashboard but never shows it."
 
 (defun my-permission-menu-anywhere ()
   "Jump to the current permission requester's session window and open the menu.
-With `agent-shell-prefer-viewport-interaction', prefer an existing viewport
-buffer over the shell buffer."
+With `agent-shell-prefer-viewport-interaction', jump to its viewport,
+creating one when the session has none yet."
   (interactive)
   (let* ((queue (bound-and-true-p agent-shell-permission-transient--queue))
          ;; 跟随菜单当前请求 (--current) 而非队首: 菜单按 --current 算目标窗口,
@@ -1652,11 +1857,14 @@ buffer over the shell buffer."
          (req (or (bound-and-true-p agent-shell-permission-transient--current)
                   (car queue)))
          (shell (and req (agent-shell-permission-transient--request-shell-buffer req)))
-         (buf (if (and (bound-and-true-p agent-shell-prefer-viewport-interaction)
-                       (my/agent-shell-shell-buffer-p shell))
-                  (or (agent-shell-viewport--buffer :shell-buffer shell
-                                                    :existing-only t)
-                      shell)
+         (prefer (and (bound-and-true-p agent-shell-prefer-viewport-interaction)
+                      (my/agent-shell-shell-buffer-p shell)))
+         (buf (if prefer
+                  (progn
+                    (my/agent-shell-goto-viewport shell)
+                    (or (agent-shell-viewport--buffer :shell-buffer shell
+                                                      :existing-only t)
+                        shell))
                 shell)))
     (unless buf (user-error "没有待处理的权限请求"))
     (let ((window (or (get-buffer-window buf t)
@@ -1728,32 +1936,68 @@ interval it was created with.  So leave a running mode alone unless
   (my/agent-shell-gc-enable))
 
 (defun my-agent-recall--cache-transcript-dirs (&optional root)
-  "Return agent-recall entries for agent-shell's cached transcripts.
-`agent-shell-dot-subdir-function' stores transcripts under
-~/.cache/agent-shell/<project>/transcripts instead of the conventional
-<project>/.agent-shell/transcripts, so `agent-recall-search-paths'
-cannot discover them; index those directories directly.  ROOT defaults
-to ~/.cache/agent-shell and exists for tests."
-  (let ((root (or root (expand-file-name "~/.cache/agent-shell"))))
-    (when (file-directory-p root)
-      (delq nil
-            (mapcar
-             (lambda (project)
-               (let ((dir (expand-file-name "transcripts/" project)))
-                 (when (file-directory-p dir)
-                   (list :dir dir
-                         :project (file-name-nondirectory
-                                   (directory-file-name project))))))
-             (directory-files root t "\\`\\(?:[^.]\\|\\.[^.]\\)" t))))))
+  "Return agent-recall entries for cached transcripts under ROOT.
+ROOT defaults to `my-agent-shell-data-directory'."
+  (mapcar (lambda (dir)
+            (list :dir dir
+                  :project
+                  (file-name-nondirectory
+                   (directory-file-name
+                    (file-name-directory dir)))))
+          (my-agent-shell--cache-transcript-dirs root)))
+
+(defun my-agent-recall--project-for-dir (dir)
+  "Return the project name for transcript DIR, or nil for per-file lookup.
+Recognises the cache layout `<root>/<project>/transcripts' and legacy
+`<project>/.agent-shell/transcripts'.  Other layouts (such as the
+org-transcript fallback directory) return nil so agent-recall derives
+the project from each transcript header."
+  (let* ((dir (directory-file-name (expand-file-name dir)))
+         (name (file-name-nondirectory dir))
+         (parent (directory-file-name (file-name-directory dir))))
+    (cond
+     ((not (string= name "transcripts")) nil)
+     ((string= (file-name-nondirectory parent) ".agent-shell")
+      (file-name-nondirectory
+       (directory-file-name (file-name-directory parent))))
+     (t (file-name-nondirectory parent)))))
+
+(defvar my-agent-recall--managed-transcript-dirs nil
+  "Entries most recently added to `agent-recall-extra-transcript-dirs'.
+Tracked so a refresh replaces stale auto entries when the resolved
+transcript directories change, while keeping user-configured ones.")
 
 (defun my-agent-recall-refresh-transcript-dirs (&rest _)
-  "Refresh `agent-recall-extra-transcript-dirs' from agent-shell's cache.
-Append cache-derived entries to existing ones (dedup) rather than replacing,
-so user-configured extra transcript dirs are preserved across reload/reindex."
-  (setq agent-recall-extra-transcript-dirs
-        (delete-dups
-         (append (my-agent-recall--cache-transcript-dirs)
-                 agent-recall-extra-transcript-dirs))))
+  "Refresh `agent-recall-extra-transcript-dirs' from agent-shell dirs.
+Resolved directories come from `my-agent-shell-transcript-dirs', which
+follows `agent-shell-dot-subdir-function' and keeps the legacy/default
+locations.  Previously auto-added entries are replaced; user-configured
+entries are preserved across reload and reindex."
+  (let* ((managed
+          (mapcar (lambda (dir)
+                    (list :dir dir
+                          :project (my-agent-recall--project-for-dir dir)))
+                  (my-agent-shell-transcript-dirs)))
+         (user (cl-remove-if
+                (lambda (entry)
+                  (member entry my-agent-recall--managed-transcript-dirs))
+                agent-recall-extra-transcript-dirs)))
+    (setq my-agent-recall--managed-transcript-dirs managed
+          agent-recall-extra-transcript-dirs
+          (delete-dups (append managed user)))))
+
+(defun my-agent-recall--display-buffer-viewport (orig buffer)
+  "Advice for `agent-recall--display-buffer': navigate, don't compose.
+When BUFFER is a shell buffer and viewport interaction is enabled,
+reuse or create its viewport like manager/dashboard instead of calling
+ORIG.  The upstream function calls `agent-shell-viewport--show-buffer',
+the compose entry, which pulls context from the current buffer and may
+turn a view into an empty compose buffer.  Jumping to/resuming a
+session is navigation."
+  (if (and agent-shell-prefer-viewport-interaction
+           (my/agent-shell-shell-buffer-p buffer))
+      (my/agent-shell-goto-viewport buffer)
+    (funcall orig buffer)))
 
 (defun my-agent-recall--consult-globs ()
   "Return `agent-recall-file-patterns' as double-quoted ripgrep --glob args.
@@ -1786,6 +2030,9 @@ literal \\*.md, matching nothing)."
   ;; 依赖包内 double-hyphen API, 上游改名时需跟进.
   (advice-add 'agent-recall--file-patterns-as-globs :override
               #'my-agent-recall--consult-globs)
+  ;; 跳转/恢复会话改道到 viewport, 不走 compose 入口 (context 注入/清草稿).
+  (advice-add 'agent-recall--display-buffer :around
+              #'my-agent-recall--display-buffer-viewport)
   ;; 运行期可能出现新的项目目录, reindex 前重新扫描一次.
   (advice-add 'agent-recall-reindex :before
               #'my-agent-recall-refresh-transcript-dirs))

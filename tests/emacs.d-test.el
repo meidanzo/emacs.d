@@ -12,6 +12,10 @@
 (defvar agent-recall-extra-transcript-dirs)
 (defvar agent-shell--state)
 (defvar agent-shell--transcript-file)
+(defvar agent-shell-cwd-function)
+(defvar agent-shell-dot-subdir-function)
+(defvar agent-shell-org-transcript-directory)
+(defvar agent-shell-org-transcript-use-agent-shell-dot-subdir)
 (defvar agent-shell-prefer-viewport-interaction)
 (defvar agent-shell-session-strategy)
 (defvar agent-shell-gc-mode)
@@ -26,6 +30,8 @@
 (defvar mcp-server-start-time)
 (defvar mcp-server-wait-initial-time)
 (defvar my-agent-shell-transcript-export--process)
+(defvar org-roam-directory)
+(defvar projectile-mode)
 
 (ert-deftest test-general ()
   (should t))
@@ -253,19 +259,262 @@ C 层警告的触发条件就是 Vinhibit_quit 非空 (process.c), 让 advice
       (delete-file not-a-dir))))
 
 (ert-deftest my-agent-recall-refresh-appends-and-dedups ()
-  "Keep configured extra dirs while adding cache dirs without duplicates."
+  "Keep configured extra dirs while adding resolved dirs without duplicates."
   (let ((agent-recall-extra-transcript-dirs
          '((:dir "/cache/aeon/transcripts" :project "aeon")
-           (:dir "/custom/notes" :project "notes"))))
-    (cl-letf (((symbol-function 'my-agent-recall--cache-transcript-dirs)
+           (:dir "/custom/notes" :project "notes")))
+        (my-agent-recall--managed-transcript-dirs nil))
+    (cl-letf (((symbol-function 'my-agent-shell-transcript-dirs)
                (lambda ()
-                 '((:dir "/cache/aeon/transcripts" :project "aeon")
-                   (:dir "/cache/new/transcripts" :project "new")))))
+                 '("/cache/aeon/transcripts" "/cache/new/transcripts"))))
       (my-agent-recall-refresh-transcript-dirs)
       (should (equal agent-recall-extra-transcript-dirs
                      '((:dir "/cache/aeon/transcripts" :project "aeon")
                        (:dir "/cache/new/transcripts" :project "new")
                        (:dir "/custom/notes" :project "notes")))))))
+
+(ert-deftest my-agent-recall-refresh-replaces-stale-managed-dirs ()
+  "Drop auto-added dirs that disappeared while keeping user extra dirs."
+  (let ((agent-recall-extra-transcript-dirs
+         '((:dir "/user/notes" :project "notes")))
+        (my-agent-recall--managed-transcript-dirs nil)
+        (dirs '("/cache/old/transcripts")))
+    (cl-letf (((symbol-function 'my-agent-shell-transcript-dirs)
+               (lambda () dirs)))
+      (my-agent-recall-refresh-transcript-dirs)
+      (should (equal agent-recall-extra-transcript-dirs
+                     '((:dir "/cache/old/transcripts" :project "old")
+                       (:dir "/user/notes" :project "notes"))))
+      (setq dirs '("/cache/new/transcripts"))
+      (my-agent-recall-refresh-transcript-dirs)
+      (should (equal agent-recall-extra-transcript-dirs
+                     '((:dir "/cache/new/transcripts" :project "new")
+                       (:dir "/user/notes" :project "notes")))))))
+
+(ert-deftest my-agent-shell-transcript-dirs-follow-custom-resolver ()
+  "Resolve transcripts through the customized dot-subdir function.
+Legacy `.agent-shell/transcripts' and the org-transcript fallback
+directory stay visible as well."
+  (require 'agent-shell)
+  (let* ((base (make-temp-file "agent-shell-dirs-" t))
+         (project (expand-file-name "proj" base))
+         (resolved (expand-file-name "custom-transcripts" project))
+         (legacy (expand-file-name ".agent-shell/transcripts" project))
+         (fallback (expand-file-name "fallback" base)))
+    (unwind-protect
+        (progn
+          (make-directory resolved t)
+          (make-directory legacy t)
+          (make-directory fallback t)
+          (let ((default-directory project)
+                (my-agent-shell-data-directory (expand-file-name "data" base))
+                (agent-shell-dot-subdir-function
+                 (lambda (subdir)
+                   (expand-file-name (format "custom-%s" subdir) project))))
+            (cl-letf (((symbol-function 'my-agent-shell--project-roots)
+                       (lambda () (list project)))
+                      ((symbol-function 'my-agent-shell--org-transcript-fallback-directory)
+                       (lambda () fallback))
+                      ((symbol-function 'agent-shell-dashboard--transcript-dirs)
+                       (lambda () nil)))
+              (let ((dirs (my-agent-shell-transcript-dirs)))
+                (should (member resolved dirs))
+                (should (member legacy dirs))
+                (should (member fallback dirs))))))
+      (delete-directory base t))))
+
+(ert-deftest my-agent-shell-transcript-dirs-scan-cache ()
+  "Scan the cache regardless of the resolver's identity."
+  (require 'agent-shell)
+  (let* ((base (make-temp-file "agent-shell-cache-dirs-" t))
+         (project (expand-file-name "proj" base))
+         (data (expand-file-name "data" base))
+         (project-cache (expand-file-name "proj/transcripts" data))
+         (other-cache (expand-file-name "other/transcripts" data)))
+    (unwind-protect
+        (progn
+          (make-directory project t)
+          (make-directory project-cache t)
+          (make-directory other-cache t)
+          (let ((default-directory project)
+                (my-agent-shell-data-directory data)
+                (agent-shell-dot-subdir-function
+                 (lambda (subdir) (expand-file-name subdir project))))
+            (cl-letf (((symbol-function 'my-agent-shell--project-roots)
+                       (lambda () (list project)))
+                      ((symbol-function 'my-agent-shell--org-transcript-fallback-directory)
+                       (lambda () nil))
+                      ((symbol-function 'agent-shell-dashboard--transcript-dirs)
+                       (lambda () nil)))
+              (let ((dirs (my-agent-shell-transcript-dirs)))
+                (should (member project-cache dirs))
+                (should (member other-cache dirs))))))
+      (delete-directory base t))))
+
+(ert-deftest my-agent-shell-transcript-dirs-default-keeps-fallback ()
+  "An unset resolver falls back to core's in-repo resolver."
+  (require 'agent-shell)
+  (let* ((base (make-temp-file "agent-shell-default-dirs-" t))
+         (project (expand-file-name "proj" base))
+         (legacy (expand-file-name ".agent-shell/transcripts" project))
+         (default-resolved (expand-file-name "resolved-by-default" project))
+         (fallback (expand-file-name "org-fallback" base)))
+    (unwind-protect
+        (progn
+          (make-directory legacy t)
+          (make-directory default-resolved t)
+          (make-directory fallback t)
+          (let ((default-directory project)
+                (my-agent-shell-data-directory (expand-file-name "data" base))
+                (agent-shell-dot-subdir-function nil))
+            (cl-letf (((symbol-function 'my-agent-shell--project-roots)
+                       (lambda () (list project)))
+                      ((symbol-function 'agent-shell--dot-subdir-in-repo)
+                       (lambda (_subdir) default-resolved))
+                      ((symbol-function 'my-agent-shell--org-transcript-fallback-directory)
+                       (lambda () fallback))
+                      ((symbol-function 'agent-shell-dashboard--transcript-dirs)
+                       (lambda () nil)))
+              (let ((dirs (my-agent-shell-transcript-dirs)))
+                (should (member default-resolved dirs))
+                (should (member legacy dirs))
+                (should (member fallback dirs))))))
+      (delete-directory base t))))
+
+(ert-deftest my-agent-shell-transcript-dirs-normalize-duplicates ()
+  "Deduplicate transcript dirs regardless of trailing slash."
+  (require 'agent-shell)
+  (let* ((base (make-temp-file "agent-shell-normalize-" t))
+         (project (expand-file-name "proj" base))
+         (legacy (expand-file-name ".agent-shell/transcripts" project)))
+    (unwind-protect
+        (progn
+          (make-directory legacy t)
+          (let ((default-directory project)
+                (my-agent-shell-data-directory (expand-file-name "data" base))
+                (agent-shell-dot-subdir-function
+                 (lambda (_subdir) (file-name-as-directory legacy))))
+            (cl-letf (((symbol-function 'my-agent-shell--project-roots)
+                       (lambda () (list project)))
+                      ((symbol-function 'my-agent-shell--org-transcript-fallback-directory)
+                       (lambda () nil))
+                      ((symbol-function 'agent-shell-dashboard--transcript-dirs)
+                       (lambda () (list (file-name-as-directory legacy)))))
+              (should (equal (my-agent-shell-transcript-dirs)
+                             (list legacy))))))
+      (delete-directory base t))))
+
+(ert-deftest my-agent-shell-org-transcript-fallback-respects-dot-subdir ()
+  "Use the fallback directory only when the package would not follow dot-subdir.
+The package follows the dot-subdir function only when following is
+enabled AND the resolver is customized; the core default resolver keeps
+writing to the fallback directory."
+  (let ((agent-shell-org-transcript-directory "/tmp/org-transcript")
+        (org-roam-directory "/tmp/roam")
+        (agent-shell-org-transcript-use-agent-shell-dot-subdir t)
+        (agent-shell-dot-subdir-function #'ignore))
+    (should-not (my-agent-shell--org-transcript-fallback-directory)))
+  (let ((agent-shell-org-transcript-directory "/tmp/org-transcript")
+        (org-roam-directory "/tmp/roam")
+        (agent-shell-org-transcript-use-agent-shell-dot-subdir t)
+        (agent-shell-dot-subdir-function #'agent-shell--dot-subdir-in-repo))
+    (should (equal (my-agent-shell--org-transcript-fallback-directory)
+                   "/tmp/org-transcript")))
+  (let ((agent-shell-org-transcript-directory "/tmp/org-transcript")
+        (org-roam-directory "/tmp/roam")
+        (agent-shell-org-transcript-use-agent-shell-dot-subdir nil))
+    (should (equal (my-agent-shell--org-transcript-fallback-directory)
+                   "/tmp/org-transcript")))
+  (let ((agent-shell-org-transcript-directory nil)
+        (org-roam-directory "/tmp/roam")
+        (agent-shell-org-transcript-use-agent-shell-dot-subdir nil))
+    (should (equal (my-agent-shell--org-transcript-fallback-directory)
+                   "/tmp/roam"))))
+
+(ert-deftest my-agent-shell-dot-subdir-for-root-ignores-cwd-function ()
+  "Resolve each ROOT against itself, not against `agent-shell-cwd-function'.
+`agent-shell-cwd' prefers `agent-shell-cwd-function' over
+`default-directory'; without masking, every root would resolve to the
+function's current return value."
+  (require 'agent-shell)
+  (let ((projectile-mode nil)
+        (agent-shell-dot-subdir-function
+         (lambda (subdir)
+           (expand-file-name
+            subdir
+            (expand-file-name
+             (file-name-nondirectory
+              (directory-file-name (agent-shell-cwd)))
+             "/cache"))))
+        (agent-shell-cwd-function (lambda () "/gamma")))
+    (should (equal (my-agent-shell--dot-subdir-for-root "/alpha" "transcripts")
+                   "/cache/alpha/transcripts"))
+    (should (equal (my-agent-shell--dot-subdir-for-root "/beta" "transcripts")
+                   "/cache/beta/transcripts"))))
+
+(ert-deftest my-agent-shell-dashboard-transcript-dirs-delegates ()
+  "The dashboard scanner follows the shared transcript-dir discovery."
+  (cl-letf (((symbol-function 'my-agent-shell-transcript-dirs)
+             (lambda () '("/tmp/a/transcripts"))))
+    (should (equal (my/agent-shell-dashboard--transcript-dirs)
+                   '("/tmp/a/transcripts")))))
+
+(ert-deftest my-agent-shell-dashboard-viewport-tracking ()
+  "A visible viewport counts as seen for dashboard activity tracking."
+  (require 'agent-shell-dashboard)
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*"))
+        (agent-shell-dashboard--unseen (make-hash-table :test 'eq)))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          (puthash shell t agent-shell-dashboard--unseen)
+          (cl-letf (((symbol-function 'agent-shell-viewport--buffer)
+                     (lambda (&rest _args) viewport))
+                    ((symbol-function 'get-buffer-window)
+                     (lambda (buffer &optional _allframes)
+                       (and (eq buffer viewport) 'viewport-window))))
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (with-current-buffer shell
+                (my/agent-shell-dashboard-record-activity #'ignore))
+              (should-not (gethash shell agent-shell-dashboard--unseen))))
+          (puthash shell t agent-shell-dashboard--unseen)
+          ;; `window-selection-change-functions' passes a frame, not a window.
+          (let ((frame (selected-frame))
+                (window (frame-selected-window (selected-frame))))
+            (cl-letf (((symbol-function 'window-live-p)
+                       (lambda (w) (eq w window)))
+                      ((symbol-function 'window-buffer)
+                       (lambda (w) (and (eq w window) viewport)))
+                      ((symbol-function 'agent-shell-viewport--shell-buffer)
+                       (lambda (_buffer) shell)))
+              (let ((agent-shell-prefer-viewport-interaction t))
+                (my/agent-shell-dashboard-track-seen #'ignore frame)
+                (should-not (gethash shell agent-shell-dashboard--unseen)))))
+          ;; Same-window arrivals at the viewport (switch-to-buffer,
+          ;; `my/agent-shell-goto-viewport') do not run
+          ;; `window-selection-change-functions'; the buffer-change hook
+          ;; passes a frame and must clear the flag as well.
+          (puthash shell t agent-shell-dashboard--unseen)
+          (let ((frame (selected-frame))
+                (window (frame-selected-window (selected-frame))))
+            (cl-letf (((symbol-function 'window-live-p)
+                       (lambda (w) (eq w window)))
+                      ((symbol-function 'window-buffer)
+                       (lambda (w) (and (eq w window) viewport)))
+                      ((symbol-function 'agent-shell-viewport--shell-buffer)
+                       (lambda (_buffer) shell)))
+              (let ((agent-shell-prefer-viewport-interaction t))
+                (my/agent-shell-dashboard--mark-viewport-shell-seen frame)
+                (should-not (gethash shell agent-shell-dashboard--unseen)))))
+          (should (advice-member-p 'my/agent-shell-dashboard-record-activity
+                                   'agent-shell-dashboard--record-activity))
+          (should (advice-member-p 'my/agent-shell-dashboard-track-seen
+                                   'agent-shell-dashboard--track-seen))
+          (should (memq #'my/agent-shell-dashboard--mark-viewport-shell-seen
+                        window-buffer-change-functions)))
+      (kill-buffer shell)
+      (kill-buffer viewport))))
 
 (ert-deftest my-agent-recall-consult-globs-quote-patterns ()
   "Render file patterns as double-quoted ripgrep --glob arguments."
@@ -1611,6 +1860,161 @@ suppresses a launch the throttle would allow."
                  (lambda () nil)))
         (my/agent-shell-links-viewport-bookmark-make-record)
         (should (eq used 'default))))))
+
+(ert-deftest my-agent-shell-links-display-buffer-prefers-viewport ()
+  "Following a session link navigates the viewport instead of composing."
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (shown nil)
+        (orig-buffer nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          (cl-letf (((symbol-function 'my/agent-shell-goto-viewport)
+                     (lambda (buffer) (setq shown buffer))))
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (my/agent-shell-links-display-buffer
+               (lambda (buffer) (setq orig-buffer buffer)) shell)
+              (should (eq shown shell))
+              (should-not orig-buffer))
+            (setq shown nil)
+            (let ((agent-shell-prefer-viewport-interaction nil))
+              (my/agent-shell-links-display-buffer
+               (lambda (buffer) (setq orig-buffer buffer)) shell)
+              (should (eq orig-buffer shell))
+              (should-not shown))))
+      (kill-buffer shell))))
+
+(ert-deftest my-agent-recall-display-buffer-prefers-viewport ()
+  "Resuming from agent-recall navigates the viewport instead of composing."
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (shown nil)
+        (orig-buffer nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          (cl-letf (((symbol-function 'my/agent-shell-goto-viewport)
+                     (lambda (buffer) (setq shown buffer))))
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (my-agent-recall--display-buffer-viewport
+               (lambda (buffer) (setq orig-buffer buffer)) shell)
+              (should (eq shown shell))
+              (should-not orig-buffer))
+            (setq shown nil)
+            (let ((agent-shell-prefer-viewport-interaction nil))
+              (my-agent-recall--display-buffer-viewport
+               (lambda (buffer) (setq orig-buffer buffer)) shell)
+              (should (eq orig-buffer shell))
+              (should-not shown))))
+      (kill-buffer shell))))
+
+(ert-deftest my-agent-shell-viewport-display-advices-installed ()
+  "Links and recall display advices are wired when the packages load."
+  (require 'agent-shell-links)
+  (let ((my-agent-shell-data-directory
+         (make-temp-file "agent-shell-test-data-" t))
+        (agent-recall-extra-transcript-dirs nil)
+        (my-agent-recall--managed-transcript-dirs nil))
+    (unwind-protect
+        (progn
+          (cl-letf (((symbol-function 'my-agent-shell--project-roots)
+                     (lambda () nil))
+                    ((symbol-function 'my-agent-shell--org-transcript-fallback-directory)
+                     (lambda () nil))
+                    ((symbol-function 'agent-shell-dashboard--transcript-dirs)
+                     (lambda () nil)))
+            (require 'agent-recall))
+          (should (advice-member-p 'my/agent-shell-links-display-buffer
+                                   'agent-shell-links--display-buffer))
+          (should (advice-member-p 'my-agent-recall--display-buffer-viewport
+                                   'agent-recall--display-buffer)))
+      (delete-directory my-agent-shell-data-directory t))))
+
+(ert-deftest my-agent-shell-attention-other-window-uses-viewport ()
+  "Attention dashboard `o' opens the viewport in another window."
+  (require 'agent-shell-attention)
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*"))
+        (dash (generate-new-buffer " *test-dash*"))
+        (plain (generate-new-buffer " *plain*"))
+        (switched nil)
+        (hook-buffer nil)
+        (cleared nil)
+        (orig-called nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          ;; tabulated-list-get-id is inlined by byte-compile, so exercise
+          ;; the same text property the dashboard sets on each row.
+          (with-current-buffer dash
+            (insert "row\n")
+            (put-text-property (point-min) (point-max) 'tabulated-list-id shell)
+            (goto-char (point-min)))
+          (cl-letf (((symbol-function 'run-hook-with-args)
+                     (lambda (_hook &rest args) (setq hook-buffer (car args))))
+                    ((symbol-function 'agent-shell-attention--permission-pending-p)
+                     (lambda (_buffer) nil))
+                    ((symbol-function 'agent-shell-attention--clear-buffer)
+                     (lambda (_buffer) (setq cleared t)))
+                    ((symbol-function 'my/agent-shell--viewport-for)
+                     (lambda (buffer) (and (eq buffer shell) viewport)))
+                    ((symbol-function 'switch-to-buffer-other-window)
+                     (lambda (buffer) (setq switched buffer))))
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (with-current-buffer dash
+                (my/agent-shell-attention-visit-other-window-viewport
+                 (lambda (&rest _args) (setq orig-called t))))
+              (should (eq switched viewport))
+              (should (eq hook-buffer shell))
+              (should cleared)
+              (should-not orig-called))
+            (setq switched nil cleared nil hook-buffer nil)
+            (let ((agent-shell-prefer-viewport-interaction t))
+              (with-current-buffer plain
+                (my/agent-shell-attention-visit-other-window-viewport
+                 (lambda (&rest _args) (setq orig-called t)))
+                (should orig-called)
+                (should-not switched)))))
+      (kill-buffer shell)
+      (kill-buffer viewport)
+      (kill-buffer dash)
+      (kill-buffer plain))))
+
+(ert-deftest my-permission-menu-anywhere-creates-viewport ()
+  "The global permission shortcut creates and selects a viewport."
+  (require 'agent-shell-permission-transient)
+  (let ((shell (generate-new-buffer " *test-shell*"))
+        (viewport (generate-new-buffer " *test-viewport*"))
+        (goto-called nil)
+        (selected nil)
+        (menu-called nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer shell (setq major-mode 'agent-shell-mode))
+          (let ((request (agent-shell-permission-transient--request-create
+                          :shell-buffer shell)))
+            (cl-letf (((symbol-function 'get-buffer-window)
+                       (lambda (buffer &optional _frame)
+                         (and (eq buffer viewport) 'viewport-window)))
+                      ((symbol-function 'select-window)
+                       (lambda (window) (setq selected window)))
+                      ((symbol-function 'call-interactively)
+                       (lambda (command &rest _args)
+                         (setq menu-called command)))
+                      ((symbol-function 'my/agent-shell-goto-viewport)
+                       (lambda (buffer) (setq goto-called buffer)))
+                      ((symbol-function 'agent-shell-viewport--buffer)
+                       (lambda (&rest args)
+                         (and (plist-get args :existing-only) viewport))))
+              (let ((agent-shell-prefer-viewport-interaction t)
+                    (agent-shell-permission-transient--current request)
+                    (agent-shell-permission-transient--queue nil))
+                (my-permission-menu-anywhere)
+                (should (eq goto-called shell))
+                (should (eq selected 'viewport-window))
+                (should (eq menu-called
+                            'agent-shell-permission-transient-menu))))))
+      (kill-buffer shell)
+      (kill-buffer viewport))))
 
 (ert-deftest my-agent-shell-gc-enable-restarts-on-settings-change ()
   "Enable once, stay put when settings match, and restart after a change."

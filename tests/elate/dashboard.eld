@@ -62,4 +62,26 @@
   (:wait "idle")
   (:keys "C-c o d")
   (:wait "idle")
-  (:assert (:eval "(eq (current-buffer) (get-buffer \"*elate-dash-comma*\"))"))))
+  (:assert (:eval "(eq (current-buffer) (get-buffer \"*elate-dash-comma*\"))"))
+
+  (:comment "Same-window arrival at a viewport clears the unseen flag.
+window-selection-change-functions does not fire when the selected
+window's buffer changes in place, so this path goes through the
+window-buffer-change-functions entry installed by the config.")
+  (:eval "(progn
+            (require 'agent-shell-viewport)
+            (require 'agent-shell-dashboard)
+            (let ((shell (get-buffer-create \"*elate-fake-shell*\")))
+              (with-current-buffer shell
+                (setq major-mode 'agent-shell-mode))
+              (get-buffer-create
+               (concat \"*elate-fake-shell*\" agent-shell-viewport--suffix))
+              (puthash shell t agent-shell-dashboard--unseen))
+            t)")
+  (:eval "(switch-to-buffer (concat \"*elate-fake-shell*\" agent-shell-viewport--suffix))")
+  (:wait "until" :pred "(not (gethash (get-buffer \"*elate-fake-shell*\") agent-shell-dashboard--unseen))" :timeout 10)
+  (:eval "(progn
+            (remhash (get-buffer \"*elate-fake-shell*\") agent-shell-dashboard--unseen)
+            (kill-buffer (concat \"*elate-fake-shell*\" agent-shell-viewport--suffix))
+            (kill-buffer \"*elate-fake-shell*\")
+            t)")))
