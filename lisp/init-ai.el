@@ -2018,14 +2018,6 @@ session is navigation."
       (my/agent-shell-goto-viewport buffer)
     (funcall orig buffer)))
 
-(defun my-agent-recall--consult-globs ()
-  "Return `agent-recall-file-patterns' as double-quoted ripgrep --glob args.
-Double quotes are stripped correctly by consult's `split-string-and-unquote',
-unlike the backslashes from `shell-quote-argument' (which rg then sees as a
-literal \\*.md, matching nothing)."
-  (mapconcat (lambda (pat) (format "--glob \"%s\"" pat))
-             (agent-recall--file-patterns) " "))
-
 (use-package agent-recall
   :ensure t
   ;; agent-recall 加载时会 (require 'agent-shell); 延迟到首次用时,
@@ -2043,12 +2035,8 @@ literal \\*.md, matching nothing)."
   ;; consult-ripgrep: 活搜索 + consult 预览; modified-desc: 恢复过的会话排最前.
   (setq agent-recall-search-function 'consult-ripgrep
         agent-recall-browse-sort 'modified-desc)
-  ;; 上游 glob 用 `shell-quote-argument', 反斜杠被 consult 原样保留导致零命中;
-  ;; override 成双引号修复. 该函数仅 consult 路径调用, 不影响其他后端, 且同时
-  ;; 修好 search 与 search-live (后者 consult 已装时也回退到 consult-ripgrep).
-  ;; 依赖包内 double-hyphen API, 上游改名时需跟进.
-  (advice-add 'agent-recall--file-patterns-as-globs :override
-              #'my-agent-recall--consult-globs)
+  ;; 上游 0.7.0 起 `agent-recall--file-patterns-as-globs' 自带
+  ;; `--glob=PATTERN' token 且按 search scope 排除 summaries, 不再需要覆盖.
   ;; 跳转/恢复会话改道到 viewport, 不走 compose 入口 (context 注入/清草稿).
   (advice-add 'agent-recall--display-buffer :around
               #'my-agent-recall--display-buffer-viewport)

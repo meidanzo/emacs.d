@@ -60,6 +60,7 @@
     ace-pinyin
     acp ; required by agent-shell
     agent-shell
+    agent-recall ; 0.7.0+: emacsclient 查询 API, 摘要与 search scope
     apheleia ; format code using proper cli tools
     pos-tip
     kotlin-mode ; no package on stable.melpa.org

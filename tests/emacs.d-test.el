@@ -534,13 +534,6 @@ function's current return value."
       (kill-buffer shell)
       (kill-buffer viewport))))
 
-(ert-deftest my-agent-recall-consult-globs-quote-patterns ()
-  "Render file patterns as double-quoted ripgrep --glob arguments."
-  (cl-letf (((symbol-function 'agent-recall--file-patterns)
-             (lambda () '("*.md" "*.org"))))
-    (should (equal (my-agent-recall--consult-globs)
-                   "--glob \"*.md\" --glob \"*.org\""))))
-
 (ert-deftest my-agent-shell-clipboard-image-handler-configured ()
   "Loading agent-shell filters its handlers for the display server."
   (require 'agent-shell)
