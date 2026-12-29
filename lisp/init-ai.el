@@ -897,6 +897,8 @@ Changing it moves the cache layout; transcript discovery and
 
 ;; agent-shell 定义; 此处只声明为 special, 让下面的 let 动态绑定生效.
 (defvar agent-shell-cwd-function)
+(defvar agent-shell-session-strategy)
+(declare-function agent-shell-new-shell "agent-shell" (&optional arg))
 
 (defun my-agent-shell--dot-subdir-for-root (root subdir)
   "Resolve SUBDIR under project ROOT using `agent-shell-dot-subdir-function'.
@@ -1762,6 +1764,16 @@ Failures are reported in the echo area but never block the dashboard."
          header t)
       header)))
 
+(defun my-agent-shell-dashboard-resume-session ()
+  "Start a shell with the session picker, for the dashboard's `R' key.
+Binds `agent-shell-session-strategy' to `prompt' so the agent's ACP
+`session/list' picker is always offered, independent of the global
+strategy.  Agents that cannot list sessions just start a new shell;
+the picker lists sessions of the current project directory."
+  (interactive)
+  (let ((agent-shell-session-strategy 'prompt))
+    (agent-shell-new-shell)))
+
 ;;; ---------- 4. agent-shell-dashboard：落地页 ----------
 (use-package agent-shell-dashboard
   :vc (:url "https://github.com/wandersoncferreira/agent-shell-dashboard" :rev :newest)
@@ -1779,7 +1791,8 @@ Failures are reported in the echo area but never block the dashboard."
   ;; "Needs you" 行默认会后台调用摘要命令生成摘要; 不想要就用原文结尾.
   ;; 想改用 LLM 摘要, 删掉这一行即可 (恢复默认 excerpt-summary).
   (setopt agent-shell-dashboard-excerpt-function #'agent-shell-dashboard-excerpt-tail
-          agent-shell-dashboard-recent-sessions-count 6)
+          ;; 最近 6 条太少 (尤其外部 CLI 会话导出后), 放到 20 条.
+          agent-shell-dashboard-recent-sessions-count 20)
 
   ;; Recent sessions: 自带扫描器假设
   ;;   1) 转录在 <项目>/.agent-shell/transcripts/*.md;
@@ -1794,7 +1807,13 @@ Failures are reported in the echo area but never block the dashboard."
   (setopt agent-shell-dashboard-recent-sessions-function
           #'my/agent-shell-dashboard--recent-sessions
           agent-shell-dashboard-resume-recent-function
-          #'my/agent-shell-dashboard--resume-recent)
+          #'my/agent-shell-dashboard--resume-recent
+          ;; R (重新打开已关闭会话): 默认 `agent-shell-resume-session' 要手输
+          ;; ID; 改为按 `prompt' 策略启动 shell, 由 agent 的 `session/list'
+          ;; 弹会话选择器. 选择器只列当前项目目录 (dashboard buffer 的
+          ;; `default-directory') 的会话.
+          agent-shell-dashboard-resume-session-function
+          #'my-agent-shell-dashboard-resume-session)
 
   (with-eval-after-load 'agent-shell-org-transcript
     (advice-add 'agent-shell--org-transcript-header :filter-return

@@ -459,6 +459,24 @@ function's current return value."
     (should (equal (my/agent-shell-dashboard--transcript-dirs)
                    '("/tmp/a/transcripts")))))
 
+(ert-deftest my-agent-shell-dashboard-resume-session-uses-prompt-strategy ()
+  "Dashboard `R' starts a shell with the prompt session strategy."
+  (let (captured)
+    (cl-letf (((symbol-function 'agent-shell-new-shell)
+               (lambda (&optional arg)
+                 (setq captured (list arg agent-shell-session-strategy)))))
+      (let ((agent-shell-session-strategy 'new))
+        (my-agent-shell-dashboard-resume-session))
+      (should (equal captured '(nil prompt))))))
+
+(ert-deftest my-agent-shell-dashboard-dashboard-settings ()
+  "Dashboard `R' and recent-session count use the custom settings."
+  (require 'agent-shell)
+  (require 'agent-shell-dashboard)
+  (should (eq agent-shell-dashboard-resume-session-function
+              #'my-agent-shell-dashboard-resume-session))
+  (should (= agent-shell-dashboard-recent-sessions-count 20)))
+
 (ert-deftest my-agent-shell-dashboard-viewport-tracking ()
   "A visible viewport counts as seen for dashboard activity tracking."
   (require 'agent-shell-dashboard)

@@ -5,8 +5,10 @@
            :init_file "harness.el")
  :defaults (:timeout 30 :keys_delivery "events")
  :steps
- ((:comment "Wait for the sandboxed real init to finish.")
-  (:wait "until" :pred "(and (boundp 'my-emacs-d) (featurep 'init-utils))"
+ ((:comment "Wait for the sandboxed real init to finish.  `init-utils' is
+loaded early, before init-ai installs the dashboard keys, so wait for
+init-ai itself.")
+  (:wait "until" :pred "(and (boundp 'my-emacs-d) (featurep 'init-ai))"
          :timeout 60)
 
   (:comment "Both keys resolve to the dashboard wrapper.")
