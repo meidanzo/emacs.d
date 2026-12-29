@@ -505,6 +505,7 @@ where `after-init-time' is already set when `-l' files load."
 
 (require-package 'macher)
 (require-package 'mcp)
+(require-package 'chirp) ; x.com client
 
 ;; magit sometime use packages which not released yet
 ;; so we place it at the end to make sure other packages are installed first

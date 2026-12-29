@@ -79,3 +79,4 @@ python-venv/
 cmd-rewind-sessions/
 /agent-shell/
 agent-recall/
+chirp/

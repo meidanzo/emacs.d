@@ -95,5 +95,12 @@
         (horizontal-scroll-bars)
         (vertical-scroll-bars)))
 
+;; `package-quickstart' stays nil here on purpose: enabling it before
+;; init-elpa.el's bulk install makes every `package-install' pay a full
+;; `package-quickstart-refresh'.  `my-package-quickstart-ensure' in
+;; lisp/init-elpa.el enables it once, after all installs.
+(when (fboundp #'neomacs-visual-effects-mode)
+  (neomacs-visual-effects-mode -1))
+
 (provide 'early-init)
 ;;; early-init.el ends here

@@ -427,14 +427,14 @@
   "Reset the current buffer's text scale."
   (interactive)
   (text-scale-set 0))
-(when (display-graphic-p)
-  ;; Since we already use GUI Emacs, f2 is definitely available
-  (defhydra my-hydra-zoom (global-map "<f2>")
-    "Zoom"
-    ("g" text-scale-increase "in")
-    ("l" text-scale-decrease "out")
-    ("r" my-hydra-zoom-reset "reset")
-    ("q" nil "quit")))
+;; Upstream dropped the `display-graphic-p' guard: under a daemon the
+;; display is not graphic at load time, so <f2> was never bound.
+(defhydra my-hydra-zoom (global-map "<f2>")
+  "Zoom"
+  ("g" text-scale-increase "in")
+  ("l" text-scale-decrease "out")
+  ("r" my-hydra-zoom-reset "reset")
+  ("q" nil "quit"))
 
 ;; {{ @see https://github.com/abo-abo/hydra/blob/master/hydra-examples.el
 (defvar whitespace-mode nil)

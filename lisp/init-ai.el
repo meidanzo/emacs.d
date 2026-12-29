@@ -2,6 +2,8 @@
 ;; Derived from redguardtoo/emacs.d (GPL-3.0-or-later).
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
+;;; Commentary:
+
 ;;; Code:
 
 ;; `evil-define-key' 是宏: 字节编译时若 evil 未加载, 编译器会把
