@@ -440,8 +440,8 @@ without waiting for the recheck."
   ;;@ 补全
   (setq agent-shell-file-completion-enabled t)
   (setq agent-shell-command-completion-enabled t)
-  ;; 启动日志记录
-  (setq acp-logging-enabled t)
+  ;; 不启动日志记录
+  (setq acp-logging-enabled nil)
   ;; 在头部和会话选择中显示会话 ID
   ;; (setq agent-shell-show-session-id t)
   ;; 分叉并显示历史记录
